@@ -1,0 +1,190 @@
+import './style.css'
+import { AudioEngine } from './game/audio'
+import { Game } from './game/game'
+import { Renderer } from './game/render'
+import { UI } from './game/ui'
+import type { GameEvent } from './game/world'
+
+const stage = document.getElementById('stage')
+const canvas = document.getElementById('game') as HTMLCanvasElement | null
+if (!stage || !canvas) throw new Error('Stage markup is missing')
+
+const game = new Game()
+const renderer = new Renderer(canvas)
+const audio = new AudioEngine()
+
+const ui = new UI({
+  onStart: () => {
+    audio.unlock()
+    game.start()
+    ui.toast('웨이브 1 시작!', 1000)
+  },
+  onPick: (id) => {
+    const card = game.chooseUpgrade(id)
+    if (card) ui.toast(`${card.icon} ${card.title}`, 1100)
+  },
+  onResume: () => game.resume(),
+  onRestart: () => {
+    game.restart()
+    ui.toast('새 판 시작!', 1000)
+  },
+  onTogglePause: () => game.togglePause(),
+  onToggleMute: () => {
+    audio.unlock()
+    ui.setMuted(audio.toggleMute())
+  },
+  onNudge: () => {
+    audio.unlock()
+    game.nudge(0)
+  },
+})
+ui.setMuted(audio.muted)
+
+// --------------------------------------------------------------------- layout
+
+function fit(): void {
+  const rect = stage!.getBoundingClientRect()
+  if (rect.width < 1) return
+  stage!.style.setProperty('--u', `${rect.width / 450}px`)
+  renderer.resize(rect.width, rect.height, window.devicePixelRatio || 1)
+}
+
+fit()
+window.addEventListener('resize', fit)
+window.addEventListener('orientationchange', () => window.setTimeout(fit, 120))
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => fit()).observe(stage)
+}
+
+// ---------------------------------------------------------------------- input
+
+const held: Record<'left' | 'right', boolean> = { left: false, right: false }
+
+function setFlipper(side: 'left' | 'right', pressed: boolean): void {
+  if (held[side] === pressed) return
+  held[side] = pressed
+  game.setFlipper(side, pressed)
+}
+
+function releaseAll(): void {
+  setFlipper('left', false)
+  setFlipper('right', false)
+  pointers.clear()
+}
+
+const LEFT_KEYS = new Set(['KeyA', 'KeyZ', 'ArrowLeft'])
+const RIGHT_KEYS = new Set(['KeyD', 'Slash', 'ArrowRight'])
+const NUDGE_KEYS = new Set(['Space', 'ShiftLeft', 'ShiftRight'])
+
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) {
+    if (LEFT_KEYS.has(e.code) || RIGHT_KEYS.has(e.code) || NUDGE_KEYS.has(e.code)) {
+      e.preventDefault()
+    }
+    return
+  }
+  if (LEFT_KEYS.has(e.code)) {
+    e.preventDefault()
+    audio.unlock()
+    setFlipper('left', true)
+  } else if (RIGHT_KEYS.has(e.code)) {
+    e.preventDefault()
+    audio.unlock()
+    setFlipper('right', true)
+  } else if (NUDGE_KEYS.has(e.code)) {
+    e.preventDefault()
+    audio.unlock()
+    game.nudge(0)
+  } else if (e.code === 'KeyP' || e.code === 'Escape') {
+    e.preventDefault()
+    if (game.phase === 'playing' || game.phase === 'paused') game.togglePause()
+  } else if (e.code === 'KeyM') {
+    ui.setMuted(audio.toggleMute())
+  } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+    if (game.phase === 'title' || game.phase === 'gameover') {
+      audio.unlock()
+      game.start()
+    }
+  }
+})
+
+window.addEventListener('keyup', (e) => {
+  if (LEFT_KEYS.has(e.code)) setFlipper('left', false)
+  else if (RIGHT_KEYS.has(e.code)) setFlipper('right', false)
+})
+
+const pointers = new Map<number, 'left' | 'right'>()
+
+function sideFor(clientX: number): 'left' | 'right' {
+  const rect = canvas!.getBoundingClientRect()
+  return clientX - rect.left < rect.width / 2 ? 'left' : 'right'
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (game.phase !== 'playing') return
+  e.preventDefault()
+  audio.unlock()
+  const side = sideFor(e.clientX)
+  pointers.set(e.pointerId, side)
+  setFlipper(side, true)
+})
+
+function endPointer(e: PointerEvent): void {
+  const side = pointers.get(e.pointerId)
+  if (!side) return
+  pointers.delete(e.pointerId)
+  if (![...pointers.values()].includes(side)) setFlipper(side, false)
+}
+
+canvas.addEventListener('pointerup', endPointer)
+canvas.addEventListener('pointercancel', endPointer)
+canvas.addEventListener('pointerleave', endPointer)
+window.addEventListener('blur', releaseAll)
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    releaseAll()
+    game.pause()
+  }
+})
+
+// ----------------------------------------------------------------------- loop
+
+function handleEvents(events: GameEvent[]): void {
+  for (const event of events) {
+    audio.play(event)
+    switch (event.type) {
+      case 'waveClear':
+        ui.toast(`웨이브 ${event.value} 클리어!`, 1200)
+        break
+      case 'waveStart':
+        if ((event.value ?? 0) > 1) ui.toast(`웨이브 ${event.value}`, 900)
+        break
+      case 'boss':
+        ui.toast('⚠ BOSS 등장', 1400)
+        break
+      case 'gameOver':
+        releaseAll()
+        break
+      default:
+        break
+    }
+  }
+}
+
+let last = performance.now()
+
+function frame(now: number): void {
+  const dt = Math.min(0.1, (now - last) / 1000)
+  last = now
+
+  if (game.phase === 'title') renderer.drawIdleDemo(game.world, now)
+  game.update(dt)
+  handleEvents(game.drainEvents())
+  renderer.draw(game, now)
+  ui.sync(game)
+  requestAnimationFrame(frame)
+}
+
+ui.sync(game)
+requestAnimationFrame(frame)

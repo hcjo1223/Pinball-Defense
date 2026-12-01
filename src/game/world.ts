@@ -1,0 +1,878 @@
+import { createBall, resetBallIds, type Ball } from './ball'
+import {
+  BALL_BASE_DAMAGE,
+  BALL_BASE_R,
+  DRAIN_PENALTY,
+  FLIPPER_LEFT,
+  FLIPPER_RIGHT,
+  GATE_MAX_HP,
+  GRAVITY,
+  GUIDE_R,
+  GUIDES,
+  H,
+  LAUNCH,
+  MACHINE_SLOTS,
+  MAX_BALL_SPEED,
+  PATH_INFO,
+  PLAY,
+  RESPAWN_DELAY,
+  W,
+} from './constants'
+import { Flipper } from './flipper'
+import { clamp, circleCircle, circleSegment } from './geometry'
+import { createMachine, type Machine, type MachineType } from './machines'
+import {
+  createMonster,
+  resetMonsterIds,
+  syncMonsterPosition,
+  type Monster,
+  type MonsterType,
+} from './monster'
+import { RNG } from './rng'
+import { buildWave, type SpawnEntry } from './waves'
+
+export type GameEventType =
+  | 'launch'
+  | 'wall'
+  | 'flipper'
+  | 'bumper'
+  | 'coil'
+  | 'furnace'
+  | 'accelerator'
+  | 'hit'
+  | 'kill'
+  | 'gateHit'
+  | 'gateDown'
+  | 'ballLost'
+  | 'drain'
+  | 'nudge'
+  | 'boss'
+  | 'waveStart'
+  | 'waveClear'
+  | 'upgrade'
+  | 'gameOver'
+
+export interface GameEvent {
+  type: GameEventType
+  x?: number
+  y?: number
+  value?: number
+}
+
+export interface Particle {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  maxLife: number
+  size: number
+  color: string
+  gravity: number
+}
+
+export interface Popup {
+  x: number
+  y: number
+  vy: number
+  text: string
+  color: string
+  size: number
+  life: number
+  maxLife: number
+}
+
+export interface Arc {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  life: number
+  maxLife: number
+  color: string
+}
+
+/** Player-wide permanent modifiers, driven by the roguelite upgrade cards. */
+export interface Mods {
+  ballDamage: number
+  ballSize: number
+  flipperPower: number
+  flipperSize: number
+  maxBalls: number
+  knockback: number
+  fireLevel: number
+  chainLevel: number
+  splitLevel: number
+}
+
+export function defaultMods(): Mods {
+  return {
+    ballDamage: 1,
+    ballSize: 0,
+    flipperPower: 1,
+    flipperSize: 1,
+    maxBalls: 1,
+    knockback: 1,
+    fireLevel: 0,
+    chainLevel: 0,
+    splitLevel: 0,
+  }
+}
+
+const MONSTER_COLOR: Record<MonsterType, string> = {
+  goblin: '#8dff9a',
+  scout: '#ffd166',
+  orc: '#ff8a5b',
+  boss: '#c084ff',
+}
+
+const FLIPPER_KICK = 34
+
+export class World {
+  readonly rng: RNG
+  mods: Mods = defaultMods()
+
+  flippers: Flipper[]
+  machines: Machine[] = []
+  balls: Ball[] = []
+  monsters: Monster[] = []
+
+  particles: Particle[] = []
+  popups: Popup[] = []
+  arcs: Arc[] = []
+  events: GameEvent[] = []
+
+  gate = { hp: GATE_MAX_HP, maxHp: GATE_MAX_HP, flash: 0 }
+
+  spawnQueue: SpawnEntry[] = []
+  wave = 0
+  waveElapsed = 0
+  elapsed = 0
+  score = 0
+  kills = 0
+  combo = 0
+  comboTimer = 0
+  shake = 0
+  nudgeCd = 0
+  readonly nudgeMax = 2.4
+
+  private respawnTimer = 0
+  private drainHandled = false
+
+  constructor(rng: RNG = new RNG(1)) {
+    this.rng = rng
+    resetBallIds()
+    resetMonsterIds()
+    this.flippers = [
+      new Flipper({
+        pivot: { ...FLIPPER_LEFT.pivot },
+        length: FLIPPER_LEFT.length,
+        thickness: FLIPPER_LEFT.thickness,
+        restAngle: FLIPPER_LEFT.restAngle,
+        activeAngle: FLIPPER_LEFT.activeAngle,
+      }),
+      new Flipper({
+        pivot: { ...FLIPPER_RIGHT.pivot },
+        length: FLIPPER_RIGHT.length,
+        thickness: FLIPPER_RIGHT.thickness,
+        restAngle: FLIPPER_RIGHT.restAngle,
+        activeAngle: FLIPPER_RIGHT.activeAngle,
+      }),
+    ]
+    // The two starting bumpers sit in the first free slots.
+    this.installMachine('bumper', 0)
+    this.installMachine('bumper', 1)
+  }
+
+  // ------------------------------------------------------------- field setup
+
+  /** Installs a machine into the first free slot (or a specific one). */
+  installMachine(type: MachineType, slotIndex?: number): Machine | null {
+    let slot = slotIndex
+    if (slot === undefined || slot < 0 || slot >= MACHINE_SLOTS.length) {
+      slot = MACHINE_SLOTS.findIndex(
+        (s) => !this.machines.some((m) => m.x === s.x && m.y === s.y),
+      )
+    }
+    if (slot < 0 || slot >= MACHINE_SLOTS.length) return null
+    const pos = MACHINE_SLOTS[slot]
+    if (this.machines.some((m) => m.x === pos.x && m.y === pos.y && m.type === type)) {
+      const existing = this.machines.find((m) => m.x === pos.x && m.y === pos.y)!
+      existing.level += 1
+      existing.r += 2
+      return existing
+    }
+    if (this.machines.some((m) => m.x === pos.x && m.y === pos.y)) return null
+    const machine = createMachine(type, pos.x, pos.y)
+    this.machines.push(machine)
+    return machine
+  }
+
+  get freeSlotCount(): number {
+    return MACHINE_SLOTS.filter((s) => !this.machines.some((m) => m.x === s.x && m.y === s.y))
+      .length
+  }
+
+  // ------------------------------------------------------------------ waves
+
+  beginWave(wave: number): void {
+    this.wave = wave
+    this.waveElapsed = 0
+    this.spawnQueue = buildWave(wave, this.rng)
+  }
+
+  isWaveCleared(): boolean {
+    return this.wave > 0 && this.spawnQueue.length === 0 && this.monsters.length === 0
+  }
+
+  // ------------------------------------------------------------------ balls
+
+  setFlipper(side: 'left' | 'right', pressed: boolean): void {
+    const flipper = this.flippers[side === 'left' ? 0 : 1]
+    if (pressed) {
+      if (!flipper.active) this.events.push({ type: 'flipper', value: side === 'left' ? 0 : 1 })
+      flipper.press()
+    } else {
+      flipper.release()
+    }
+  }
+
+  releaseFlippers(): void {
+    this.flippers[0].release()
+    this.flippers[1].release()
+  }
+
+  get ballRadius(): number {
+    return BALL_BASE_R + this.mods.ballSize
+  }
+
+  launchBall(angle = 0): Ball {
+    const speed = LAUNCH.speed
+    const ball = createBall(
+      LAUNCH.x + Math.sin(angle) * 6,
+      LAUNCH.y,
+      Math.sin(angle) * speed * 0.55,
+      -Math.cos(angle) * speed,
+      this.ballRadius,
+    )
+    if (this.mods.fireLevel > 0) ball.fireT = 999
+    this.balls.push(ball)
+    this.events.push({ type: 'launch', x: ball.x, y: ball.y })
+    return ball
+  }
+
+  /** Extra permanent ball (multiball upgrade). */
+  addBall(): void {
+    this.launchBall(this.rng.range(-0.22, 0.22))
+  }
+
+  private spawnTempBall(x: number, y: number): void {
+    const angle = this.rng.range(-Math.PI * 0.85, -Math.PI * 0.15)
+    const speed = 460
+    const ball = createBall(
+      x,
+      y,
+      Math.cos(angle) * speed,
+      Math.sin(angle) * speed,
+      this.ballRadius * 0.85,
+    )
+    ball.ttl = 7
+    if (this.mods.fireLevel > 0) ball.fireT = 999
+    this.balls.push(ball)
+    this.events.push({ type: 'launch', x, y })
+  }
+
+  nudge(direction: -1 | 0 | 1): boolean {
+    if (this.nudgeCd > 0) return false
+    this.nudgeCd = this.nudgeMax
+    this.shake = Math.max(this.shake, 6)
+    for (const ball of this.balls) {
+      if (direction === 0) ball.vx += this.rng.range(-110, 110)
+      else ball.vx += direction * this.rng.range(130, 190)
+      ball.vy -= this.rng.range(45, 85)
+    }
+    this.events.push({ type: 'nudge' })
+    return true
+  }
+
+  // ------------------------------------------------------------------- step
+
+  step(dt: number): void {
+    if (dt <= 0) return
+    this.elapsed += dt
+    this.waveElapsed += dt
+    this.shake = Math.max(0, this.shake - dt * 26)
+    this.gate.flash = Math.max(0, this.gate.flash - dt * 2.2)
+    this.nudgeCd = Math.max(0, this.nudgeCd - dt)
+    this.comboTimer = Math.max(0, this.comboTimer - dt)
+    if (this.comboTimer === 0) this.combo = 0
+
+    this.spawnDue()
+    for (const flipper of this.flippers) flipper.update(dt)
+    this.updateMonsters(dt)
+    for (const machine of this.machines) {
+      machine.cd = Math.max(0, machine.cd - dt)
+      machine.flash = Math.max(0, machine.flash - dt * 3.2)
+      machine.phase += dt
+    }
+    for (const ball of this.balls) this.updateBall(ball, dt)
+    this.balls = this.balls.filter((b) => b.alive)
+    this.monsters = this.monsters.filter((m) => m.alive)
+    this.updateEffects(dt)
+    this.updateRespawn(dt)
+  }
+
+  private spawnDue(): void {
+    while (this.spawnQueue.length > 0 && this.spawnQueue[0].at <= this.waveElapsed) {
+      const entry = this.spawnQueue.shift()!
+      const monster = createMonster(entry.type, entry.lane, this.wave)
+      this.monsters.push(monster)
+      if (entry.type === 'boss') {
+        this.events.push({ type: 'boss', x: monster.x, y: monster.y })
+        this.shake = Math.max(this.shake, 5)
+      }
+    }
+  }
+
+  private updateBall(ball: Ball, dt: number): void {
+    if (!ball.alive) return
+    for (const [id, remaining] of ball.hitCooldowns) {
+      const next = remaining - dt
+      if (next <= 0) ball.hitCooldowns.delete(id)
+      else ball.hitCooldowns.set(id, next)
+    }
+    if (ball.fireT > 0 && ball.fireT < 900) ball.fireT = Math.max(0, ball.fireT - dt)
+    if (ball.ttl > 0) {
+      ball.ttl -= dt
+      if (ball.ttl <= 0) {
+        this.popBall(ball, false)
+        return
+      }
+    }
+
+    ball.vy += GRAVITY * dt
+    const speed = Math.hypot(ball.vx, ball.vy)
+    if (speed > MAX_BALL_SPEED) {
+      const k = MAX_BALL_SPEED / speed
+      ball.vx *= k
+      ball.vy *= k
+    }
+    // Anti-wedge: a nearly motionless ball gets a small kick instead of
+    // sitting in a corner forever (the table's version of "give it a nudge").
+    if (speed < 30) {
+      ball.slowT += dt
+      if (ball.slowT > 1.5) {
+        ball.slowT = 0
+        const towardCenter = ball.x < W / 2 ? 1 : -1
+        ball.vx += this.rng.range(60, 170) * towardCenter + this.rng.range(-40, 40)
+        ball.vy -= this.rng.range(220, 330)
+        this.burst(ball.x, ball.y, '#9ad8ff', 5, 100)
+        this.events.push({ type: 'nudge', x: ball.x, y: ball.y })
+      }
+    } else {
+      ball.slowT = 0
+    }
+    ball.x += ball.vx * dt
+    ball.y += ball.vy * dt
+    ball.spin += speed * dt * 0.012
+
+    ball.trail.push({ x: ball.x, y: ball.y })
+    if (ball.trail.length > 12) ball.trail.shift()
+
+    this.collideWalls(ball)
+    this.collideFlippers(ball)
+    this.collideMachines(ball)
+    this.collideMonsters(ball)
+
+    if (ball.y - ball.r > H + 40 || ball.x < PLAY.left - 120 || ball.x > PLAY.right + 120) {
+      this.popBall(ball, true)
+    }
+  }
+
+  private popBall(ball: Ball, drained: boolean): void {
+    if (!ball.alive) return
+    ball.alive = false
+    if (drained) {
+      this.burst(ball.x, ball.y, '#5ee7ff', 8, 120)
+      this.events.push({ type: 'ballLost', x: ball.x, y: ball.y })
+    }
+  }
+
+  private updateRespawn(dt: number): void {
+    if (this.balls.length > 0) {
+      this.drainHandled = false
+      return
+    }
+    if (!this.drainHandled) {
+      this.drainHandled = true
+      this.gate.hp = Math.max(0, this.gate.hp - DRAIN_PENALTY)
+      this.gate.flash = Math.max(this.gate.flash, 0.5)
+      this.combo = 0
+      this.comboTimer = 0
+      this.respawnTimer = RESPAWN_DELAY
+      this.shake = Math.max(this.shake, 4)
+      this.events.push({ type: 'drain', value: DRAIN_PENALTY })
+      if (this.gate.hp <= 0) this.events.push({ type: 'gateDown' })
+      return
+    }
+    this.respawnTimer -= dt
+    if (this.respawnTimer <= 0) {
+      this.drainHandled = false
+      this.launchBall()
+    }
+  }
+
+  // -------------------------------------------------------------- collisions
+
+  private collideWalls(ball: Ball): void {
+    if (ball.x - ball.r < PLAY.left) {
+      ball.x = PLAY.left + ball.r
+      if (ball.vx < 0) ball.vx = -ball.vx * 0.72
+    } else if (ball.x + ball.r > PLAY.right) {
+      ball.x = PLAY.right - ball.r
+      if (ball.vx > 0) ball.vx = -ball.vx * 0.72
+    }
+    if (ball.y - ball.r < PLAY.top) {
+      ball.y = PLAY.top + ball.r
+      if (ball.vy < 0) ball.vy = -ball.vy * 0.6
+    }
+
+    for (const guide of GUIDES) {
+      const hit = circleSegment(
+        ball.x,
+        ball.y,
+        ball.r,
+        guide.ax,
+        guide.ay,
+        guide.bx,
+        guide.by,
+        GUIDE_R,
+      )
+      if (!hit) continue
+      ball.x += hit.nx * hit.depth
+      ball.y += hit.ny * hit.depth
+      const vn = ball.vx * hit.nx + ball.vy * hit.ny
+      if (vn < 0) {
+        const e = 0.5
+        ball.vx -= (1 + e) * vn * hit.nx
+        ball.vy -= (1 + e) * vn * hit.ny
+      }
+    }
+  }
+
+  private collideFlippers(ball: Ball): void {
+    for (const flipper of this.flippers) {
+      const tip = flipper.tip
+      const hit = circleSegment(
+        ball.x,
+        ball.y,
+        ball.r,
+        flipper.pivot.x,
+        flipper.pivot.y,
+        tip.x,
+        tip.y,
+        flipper.radius,
+      )
+      if (!hit) continue
+
+      ball.x += hit.nx * hit.depth
+      ball.y += hit.ny * hit.depth
+
+      const surface = flipper.pointVelocity(hit.px, hit.py)
+      const rvx = ball.vx - surface.x
+      const rvy = ball.vy - surface.y
+      const vn = rvx * hit.nx + rvy * hit.ny
+      if (vn < 0) {
+        const e = 0.3
+        ball.vx -= (1 + e) * vn * hit.nx
+        ball.vy -= (1 + e) * vn * hit.ny
+      }
+
+      const omega = Math.abs(flipper.angularVelocity)
+      if (omega > 3) {
+        const kick = Math.min(omega, 26) * FLIPPER_KICK * this.mods.flipperPower
+        ball.vx += hit.nx * kick
+        ball.vy += hit.ny * kick
+      }
+    }
+  }
+
+  private collideMachines(ball: Ball): void {
+    for (const machine of this.machines) {
+      const dx = ball.x - machine.x
+      const dy = ball.y - machine.y
+      const dist = Math.hypot(dx, dy)
+      const nx = dist > 1e-6 ? dx / dist : 0
+      const ny = dist > 1e-6 ? dy / dist : -1
+
+      if (machine.type === 'furnace') {
+        if (dist < machine.r + 24) {
+          if (machine.cd <= 0) {
+            machine.cd = 0.45
+            machine.flash = 1
+            ball.fireT = Math.max(ball.fireT, 6)
+            this.events.push({ type: 'furnace', x: machine.x, y: machine.y })
+          }
+        }
+        continue
+      }
+
+      if (dist >= machine.r + ball.r) continue
+
+      const vn = ball.vx * nx + ball.vy * ny
+      ball.x = machine.x + nx * (machine.r + ball.r)
+      ball.y = machine.y + ny * (machine.r + ball.r)
+      if (vn < 0) {
+        ball.vx -= 1.8 * vn * nx
+        ball.vy -= 1.8 * vn * ny
+      }
+
+      if (machine.type === 'bumper') {
+        ball.vx += nx * 250
+        ball.vy += ny * 250
+        if (machine.cd <= 0) {
+          machine.cd = 0.12
+          machine.flash = 1
+          this.bumperShock(machine)
+          this.events.push({ type: 'bumper', x: machine.x, y: machine.y })
+        }
+      } else if (machine.type === 'coil') {
+        if (machine.cd <= 0) {
+          machine.cd = 0.55
+          machine.flash = 1
+          this.coilZap(machine)
+          this.events.push({ type: 'coil', x: machine.x, y: machine.y })
+        }
+      } else if (machine.type === 'accelerator') {
+        if (machine.cd <= 0) {
+          machine.cd = 0.35
+          machine.flash = 1
+          const speed = Math.hypot(ball.vx, ball.vy)
+          if (speed > 1) {
+            const target = Math.min(MAX_BALL_SPEED, Math.max(speed, 880) * 1.25)
+            const k = target / speed
+            ball.vx *= k
+            ball.vy *= k
+          }
+          this.events.push({ type: 'accelerator', x: machine.x, y: machine.y })
+          this.burst(machine.x, machine.y, '#5ee7ff', 5, 90)
+        }
+      }
+    }
+  }
+
+  private collideMonsters(ball: Ball): void {
+    for (const monster of this.monsters) {
+      if (!monster.alive) continue
+      const mx = monster.x + monster.kx
+      const my = monster.y + monster.ky
+      const hit = circleCircle(ball.x, ball.y, ball.r, mx, my, monster.r + 3)
+      if (!hit) continue
+
+      ball.x -= hit.nx * hit.depth
+      ball.y -= hit.ny * hit.depth
+
+      const cd = ball.hitCooldowns.get(monster.id) ?? 0
+      if (cd <= 0) {
+        ball.hitCooldowns.set(monster.id, 0.09)
+        const speed = Math.hypot(ball.vx, ball.vy)
+        this.hitMonster(monster, this.rollDamage(ball, speed), hit.nx, hit.ny, speed)
+      }
+
+      const vn = ball.vx * hit.nx + ball.vy * hit.ny
+      if (vn > 0) {
+        const e = 0.9
+        ball.vx -= (1 + e) * vn * hit.nx
+        ball.vy -= (1 + e) * vn * hit.ny
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ combat
+
+  isFlaming(ball: Ball): boolean {
+    return ball.fireT > 0 || this.mods.fireLevel > 0
+  }
+
+  rollDamage(ball: Ball, speed: number): number {
+    const speedFactor = clamp(0.5 + speed / 1150, 0.5, 1.9)
+    let damage = BALL_BASE_DAMAGE * this.mods.ballDamage * speedFactor
+    if (this.isFlaming(ball)) damage *= 1 + 0.3 * Math.max(1, this.mods.fireLevel)
+    return damage
+  }
+
+  hitMonster(
+    monster: Monster,
+    damage: number,
+    nx: number,
+    ny: number,
+    speed: number,
+    chainDepth = 0,
+  ): void {
+    if (!monster.alive) return
+    monster.hp -= damage
+    monster.hitFlash = 0.16
+    monster.stun = Math.max(monster.stun, 0.12)
+    const impulse = clamp(speed * 0.022, 0, 15) * this.mods.knockback
+    monster.kx += nx * impulse
+    monster.ky += ny * impulse
+    monster.s = Math.max(0, monster.s - 2.5)
+
+    this.burst(monster.x + monster.kx, monster.y + monster.ky, '#ffffff', 3, 90)
+    this.popups.push({
+      x: monster.x + monster.kx,
+      y: monster.y + monster.ky - monster.r - 6,
+      vy: -42,
+      text: `${Math.round(damage)}`,
+      color: '#ffffff',
+      size: monster.type === 'boss' ? 14 : 11,
+      life: 0.6,
+      maxLife: 0.6,
+    })
+
+    this.combo = Math.min(999, this.combo + 1)
+    this.comboTimer = 3.2
+    this.score += Math.round(damage * 0.4 * (1 + this.combo * 0.05))
+    this.events.push({ type: 'hit', x: monster.x, y: monster.y })
+
+    if (this.mods.fireLevel > 0 || monster.burnT > 0) {
+      monster.burnT = Math.max(monster.burnT, 2.8)
+    }
+
+    if (this.mods.chainLevel > 0 && chainDepth < 3) {
+      const targets = this.monsters
+        .filter((m) => m.alive && m !== monster)
+        .map((m) => ({ m, d: Math.hypot(m.x - monster.x, m.y - monster.y) }))
+        .filter((e) => e.d <= 210)
+        .sort((a, b) => a.d - b.d)
+        .slice(0, this.mods.chainLevel)
+      for (const { m } of targets) {
+        this.arcs.push({
+          x1: monster.x,
+          y1: monster.y,
+          x2: m.x,
+          y2: m.y,
+          life: 0.22,
+          maxLife: 0.22,
+          color: '#9ad8ff',
+        })
+        this.hitMonster(m, damage * 0.45, 0, 0, 0, chainDepth + 1)
+      }
+    }
+
+    if (monster.hp <= 0) this.killMonster(monster)
+  }
+
+  killMonster(monster: Monster): void {
+    if (!monster.alive) return
+    monster.alive = false
+    this.kills += 1
+    const multiplier = 1 + this.combo * 0.06
+    const gain = Math.round(monster.score * multiplier)
+    this.score += gain
+
+    const isBoss = monster.type === 'boss'
+    this.popups.push({
+      x: monster.x,
+      y: monster.y - monster.r,
+      vy: -46,
+      text: `+${gain}`,
+      color: '#ffd166',
+      size: isBoss ? 20 : 12,
+      life: 0.9,
+      maxLife: 0.9,
+    })
+    this.burst(monster.x, monster.y, MONSTER_COLOR[monster.type], isBoss ? 34 : 12, isBoss ? 260 : 150)
+    if (isBoss) this.shake = Math.max(this.shake, 11)
+    this.events.push({ type: 'kill', x: monster.x, y: monster.y, value: isBoss ? 1 : 0 })
+
+    if (
+      this.mods.splitLevel > 0 &&
+      !isBoss &&
+      this.rng.chance(0.16 * this.mods.splitLevel) &&
+      this.balls.length < this.mods.maxBalls + 2
+    ) {
+      this.spawnTempBall(monster.x, monster.y)
+    }
+  }
+
+  private bumperShock(machine: Machine): void {
+    const radius = machine.r + 66
+    for (const monster of this.monsters) {
+      if (!monster.alive) continue
+      const d = Math.hypot(monster.x - machine.x, monster.y - machine.y)
+      if (d > radius) continue
+      const nx = d > 1e-6 ? (monster.x - machine.x) / d : 0
+      const ny = d > 1e-6 ? (monster.y - machine.y) / d : -1
+      this.hitMonster(
+        monster,
+        9 * this.mods.ballDamage,
+        nx,
+        ny,
+        220 * this.mods.knockback,
+      )
+    }
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2
+      this.particles.push({
+        x: machine.x + Math.cos(a) * machine.r,
+        y: machine.y + Math.sin(a) * machine.r,
+        vx: Math.cos(a) * 190,
+        vy: Math.sin(a) * 190,
+        life: 0.32,
+        maxLife: 0.32,
+        size: 2.4,
+        color: '#8ce9ff',
+        gravity: 0,
+      })
+    }
+  }
+
+  private coilZap(machine: Machine): void {
+    const targets = this.monsters
+      .filter((m) => m.alive)
+      .map((m) => ({ m, d: Math.hypot(m.x - machine.x, m.y - machine.y) }))
+      .filter((e) => e.d <= 220)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3)
+    for (const { m } of targets) {
+      this.arcs.push({
+        x1: machine.x,
+        y1: machine.y,
+        x2: m.x,
+        y2: m.y,
+        life: 0.24,
+        maxLife: 0.24,
+        color: '#9ad8ff',
+      })
+      this.hitMonster(m, 20, 0, 0, 0)
+    }
+  }
+
+  private updateMonsters(dt: number): void {
+    for (const monster of this.monsters) {
+      if (!monster.alive) continue
+      monster.hitFlash = Math.max(0, monster.hitFlash - dt)
+      monster.stun = Math.max(0, monster.stun - dt)
+      monster.wobble += dt * (monster.type === 'scout' ? 12 : 6)
+
+      if (monster.burnT > 0) {
+        monster.burnT = Math.max(0, monster.burnT - dt)
+        monster.hp -= 7 * Math.max(1, this.mods.fireLevel) * dt
+        if (monster.hp <= 0) {
+          this.killMonster(monster)
+          continue
+        }
+        if (this.rng.chance(dt * 5)) {
+          this.burst(monster.x, monster.y, '#ffb347', 1, 40)
+        }
+      }
+
+      for (const machine of this.machines) {
+        if (machine.type !== 'furnace') continue
+        if (Math.hypot(monster.x - machine.x, monster.y - machine.y) <= machine.r + 22) {
+          monster.hp -= 12 * dt
+          if (monster.hp <= 0) {
+            this.killMonster(monster)
+            break
+          }
+        }
+      }
+      if (!monster.alive) continue
+
+      const decay = Math.exp(-7 * dt)
+      monster.kx *= decay
+      monster.ky *= decay
+
+      const slow = monster.stun > 0 ? 0.35 : 1
+      monster.s += monster.speed * slow * dt
+      syncMonsterPosition(monster)
+
+      if (monster.s >= PATH_INFO[monster.lane % PATH_INFO.length].total) {
+        this.damageGate(monster.damage, monster.x, monster.y)
+        monster.alive = false
+        this.burst(monster.x, monster.y, '#ff5e5e', 10, 130)
+      }
+    }
+  }
+
+  damageGate(amount: number, x: number, y: number): void {
+    this.gate.hp = Math.max(0, this.gate.hp - amount)
+    this.gate.flash = 1
+    this.shake = Math.max(this.shake, Math.min(13, 4 + amount * 0.35))
+    this.popups.push({
+      x,
+      y: y - 12,
+      vy: -34,
+      text: `-${amount}`,
+      color: '#ff6b7a',
+      size: 13,
+      life: 0.9,
+      maxLife: 0.9,
+    })
+    this.events.push({ type: 'gateHit', x, y, value: amount })
+    if (this.gate.hp <= 0) this.events.push({ type: 'gateDown' })
+  }
+
+  repairGate(amount: number): void {
+    this.gate.hp = Math.min(this.gate.maxHp, this.gate.hp + amount)
+  }
+
+  // ----------------------------------------------------------------- effects
+
+  burst(x: number, y: number, color: string, count: number, speed: number): void {
+    for (let i = 0; i < count; i++) {
+      const a = this.rng.range(0, Math.PI * 2)
+      const v = this.rng.range(speed * 0.35, speed)
+      const life = this.rng.range(0.24, 0.6)
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - 30,
+        life,
+        maxLife: life,
+        size: this.rng.range(1.4, 3.4),
+        color,
+        gravity: 420,
+      })
+    }
+    if (this.particles.length > 420) this.particles.splice(0, this.particles.length - 420)
+  }
+
+  private updateEffects(dt: number): void {
+    for (const p of this.particles) {
+      p.life -= dt
+      p.vy += p.gravity * dt
+      p.x += p.vx * dt
+      p.y += p.vy * dt
+      p.vx *= 1 - 1.6 * dt
+    }
+    this.particles = this.particles.filter((p) => p.life > 0)
+
+    for (const popup of this.popups) {
+      popup.life -= dt
+      popup.y += popup.vy * dt
+      popup.vy *= 1 - 1.4 * dt
+    }
+    this.popups = this.popups.filter((p) => p.life > 0)
+
+    for (const arc of this.arcs) arc.life -= dt
+    this.arcs = this.arcs.filter((a) => a.life > 0)
+  }
+
+  drainEvents(): GameEvent[] {
+    if (this.events.length === 0) return []
+    const out = this.events
+    this.events = []
+    return out
+  }
+
+  get activeBalls(): number {
+    return this.balls.length
+  }
+
+  get gateRatio(): number {
+    return this.gate.hp / this.gate.maxHp
+  }
+}

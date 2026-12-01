@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Game } from '../src/game/game'
+import { UI, type UIHandlers } from '../src/game/ui'
+
+const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8')
+const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
+
+function mountMarkup(): void {
+  document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/g, '')
+}
+
+function makeHandlers(): UIHandlers {
+  return {
+    onStart: vi.fn(),
+    onPick: vi.fn(),
+    onResume: vi.fn(),
+    onRestart: vi.fn(),
+    onTogglePause: vi.fn(),
+    onToggleMute: vi.fn(),
+    onNudge: vi.fn(),
+  }
+}
+
+beforeEach(() => {
+  mountMarkup()
+})
+
+describe('UI', () => {
+  it('shows the title screen with a start button', () => {
+    const handlers = makeHandlers()
+    const ui = new UI(handlers)
+    const game = new Game(5)
+    ui.sync(game)
+
+    const overlay = document.getElementById('overlay')!
+    expect(overlay.classList.contains('is-on')).toBe(true)
+    expect(overlay.textContent).toContain('BALLWARK')
+    expect(document.getElementById('hud')!.classList.contains('is-hidden')).toBe(true)
+
+    const start = overlay.querySelector<HTMLButtonElement>('[data-action="start"]')!
+    start.click()
+    expect(handlers.onStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the overlay and fills the HUD during play', () => {
+    const ui = new UI(makeHandlers())
+    const game = new Game(5)
+    game.start()
+    ui.sync(game)
+
+    const overlay = document.getElementById('overlay')!
+    expect(overlay.classList.contains('is-on')).toBe(false)
+    expect(document.getElementById('hud')!.classList.contains('is-hidden')).toBe(false)
+    expect(document.getElementById('hud-wave')!.textContent).toBe('1')
+    expect(document.getElementById('hud-gate-text')!.textContent).toBe('100 / 100')
+    expect(parseFloat(document.getElementById('hud-gate-fill')!.style.width)).toBe(100)
+    expect(document.getElementById('hud-balls')!.textContent).toBe('●')
+  })
+
+  it('offers three upgrade cards and reports the pick', () => {
+    const handlers = makeHandlers()
+    const ui = new UI(handlers)
+    const game = new Game(5)
+    game.start()
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.update(1 / 60)
+    ui.sync(game)
+
+    const cards = document.querySelectorAll<HTMLButtonElement>('.card')
+    expect(cards.length).toBe(3)
+    expect(document.getElementById('overlay')!.textContent).toContain('업그레이드')
+
+    const id = cards[0].dataset.id!
+    cards[0].click()
+    expect(handlers.onPick).toHaveBeenCalledWith(id)
+  })
+
+  it('shows the run summary when the gate falls', () => {
+    const ui = new UI(makeHandlers())
+    const game = new Game(5)
+    game.start()
+    game.world.score = 1234
+    game.world.gate.hp = 0
+    game.update(1 / 60)
+    ui.sync(game)
+
+    const overlay = document.getElementById('overlay')!
+    expect(overlay.classList.contains('is-on')).toBe(true)
+    expect(overlay.textContent).toContain('성문이 함락되었다')
+    expect(overlay.textContent).toContain('1,234')
+  })
+
+  it('reflects mute and pause controls', () => {
+    const handlers = makeHandlers()
+    const ui = new UI(handlers)
+    ui.setMuted(true)
+    expect(document.getElementById('btn-mute')!.textContent).toBe('🔇')
+    document.getElementById('btn-mute')!.click()
+    expect(handlers.onToggleMute).toHaveBeenCalled()
+    document.getElementById('btn-pause')!.click()
+    expect(handlers.onTogglePause).toHaveBeenCalled()
+  })
+
+  it('lists owned synergies and gate state', () => {
+    const ui = new UI(makeHandlers())
+    const game = new Game(5)
+    game.start()
+    game.state.stacks.chain_ball = 2
+    game.world.gate.hp = 18
+    ui.sync(game)
+
+    expect(document.getElementById('hud-synergy')!.textContent).toContain('연쇄 번개')
+    expect(document.getElementById('hud-synergy')!.textContent).toContain('×2')
+    expect(parseFloat(document.getElementById('hud-gate-fill')!.style.width)).toBe(18)
+    expect(document.querySelector('.gate')!.classList.contains('is-critical')).toBe(true)
+  })
+
+  it('shows the pause screen', () => {
+    const handlers = makeHandlers()
+    const ui = new UI(handlers)
+    const game = new Game(5)
+    game.start()
+    game.pause()
+    ui.sync(game)
+    const overlay = document.getElementById('overlay')!
+    expect(overlay.classList.contains('is-on')).toBe(true)
+    expect(overlay.textContent).toContain('일시정지')
+    overlay.querySelector<HTMLButtonElement>('[data-action="resume"]')!.click()
+    expect(handlers.onResume).toHaveBeenCalled()
+  })
+})
