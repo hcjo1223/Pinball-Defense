@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import { PATH_INFO, samplePath } from '../src/game/constants'
+import { monsterStats } from '../src/game/monster'
+import { RNG } from '../src/game/rng'
+import { BOSS_INTERVAL, buildWave, isBossWave, laneName, MAX_WAVE_MONSTERS } from '../src/game/waves'
+
+describe('buildWave', () => {
+  it('starts with goblins only and a small pack', () => {
+    const wave = buildWave(1, new RNG(11))
+    expect(wave.length).toBeGreaterThanOrEqual(6)
+    expect(wave.every((entry) => entry.type === 'goblin')).toBe(true)
+  })
+
+  it('schedules spawns in non-decreasing time order, after a short intro', () => {
+    const wave = buildWave(4, new RNG(7))
+    expect(wave[0].at).toBeGreaterThan(0)
+    for (let i = 1; i < wave.length; i++) {
+      expect(wave[i].at).toBeGreaterThanOrEqual(wave[i - 1].at)
+    }
+  })
+
+  it('mixes scouts and orcs as waves progress', () => {
+    const types = new Set(buildWave(6, new RNG(3)).map((entry) => entry.type))
+    expect(types.has('scout')).toBe(true)
+    expect(types.has('orc')).toBe(true)
+  })
+
+  it('grows the crowd with the wave but stays capped', () => {
+    const early = buildWave(1, new RNG(5)).length
+    const late = buildWave(12, new RNG(5)).length
+    expect(late).toBeGreaterThan(early)
+    expect(buildWave(60, new RNG(5)).length).toBeLessThanOrEqual(MAX_WAVE_MONSTERS)
+  })
+
+  it('puts exactly one boss in every 5th wave', () => {
+    for (let w = 1; w <= 20; w++) {
+      const bosses = buildWave(w, new RNG(w * 13)).filter((e) => e.type === 'boss')
+      expect(bosses.length).toBe(isBossWave(w) ? 1 : 0)
+    }
+    expect(BOSS_INTERVAL).toBe(5)
+    expect(isBossWave(0)).toBe(false)
+  })
+
+  it('keeps every lane inside the board paths', () => {
+    for (const entry of buildWave(8, new RNG(99))) {
+      expect(entry.lane).toBeGreaterThanOrEqual(0)
+      expect(entry.lane).toBeLessThan(PATH_INFO.length)
+    }
+  })
+
+  it('is deterministic for a seed', () => {
+    const a = buildWave(7, new RNG(2024))
+    const b = buildWave(7, new RNG(2024))
+    expect(a).toEqual(b)
+  })
+})
+
+describe('monsterStats', () => {
+  it('scales hp and speed with the wave', () => {
+    const base = monsterStats('orc', 1)
+    const later = monsterStats('orc', 6)
+    expect(later.hp).toBeGreaterThan(base.hp)
+    expect(later.speed).toBeGreaterThan(base.speed)
+    expect(later.damage).toBeGreaterThanOrEqual(base.damage)
+  })
+
+  it('keeps the archetypes distinct', () => {
+    expect(monsterStats('boss', 1).hp).toBeGreaterThan(monsterStats('orc', 1).hp)
+    expect(monsterStats('scout', 1).speed).toBeGreaterThan(monsterStats('goblin', 1).speed)
+    expect(monsterStats('goblin', 1).damage).toBeLessThan(monsterStats('orc', 1).damage)
+  })
+})
+
+describe('samplePath', () => {
+  it('clamps to the ends of the lane', () => {
+    const start = samplePath(0, -50)
+    const end = samplePath(0, 100000)
+    expect(start.x).toBeCloseTo(PATH_INFO[0].points[0].x)
+    expect(end.x).toBeCloseTo(225)
+    expect(end.y).toBeCloseTo(744)
+  })
+
+  it('walks the polyline at the requested distance', () => {
+    const mid = samplePath(0, PATH_INFO[0].total / 2)
+    expect(mid.y).toBeGreaterThan(200)
+    expect(mid.y).toBeLessThan(744)
+  })
+
+  it('names lanes for debug output', () => {
+    expect(laneName(0)).toBe('중앙')
+    expect(laneName(1)).toBe('좌측')
+    expect(laneName(2)).toBe('우측')
+  })
+})

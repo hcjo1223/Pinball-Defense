@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#06070f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta
+      name="description"
+      content="Ballwark: Pinball Siege — 핀볼 + 뱀서라이크 + 타워 디펜스 웹 게임 MVP"
+    />
+    <title>Ballwark: Pinball Siege</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage">
+        <canvas id="game" width="450" height="800"></canvas>
+
+        <div id="hud" class="hud is-hidden">
+          <div class="hud-row hud-top">
+            <div class="chip">
+              <span class="chip-k">WAVE</span>
+              <b class="chip-v" id="hud-wave">1</b>
+            </div>
+            <div class="gate">
+              <div class="gate-head">
+                <span>성문</span>
+                <span class="gate-num" id="hud-gate-text">100 / 100</span>
+              </div>
+              <div class="gate-bar"><i id="hud-gate-fill"></i></div>
+            </div>
+            <div class="chip chip-right">
+              <span class="chip-k">KILL</span>
+              <b class="chip-v" id="hud-kills">0</b>
+            </div>
+          </div>
+
+          <div class="hud-row hud-sub">
+            <span class="score" id="hud-score">0</span>
+            <span class="combo" id="hud-combo"></span>
+            <span class="balls" id="hud-balls"></span>
+          </div>
+
+          <div class="synergy" id="hud-synergy"></div>
+
+          <div class="hud-btns">
+            <button class="icon-btn" id="btn-mute" type="button" aria-label="효과음 켜기/끄기">
+              🔊
+            </button>
+            <button class="icon-btn" id="btn-pause" type="button" aria-label="일시정지">
+              ❚❚
+            </button>
+          </div>
+
+          <button class="nudge" id="btn-nudge" type="button">
+            <span class="nudge-k">NUDGE</span>
+            <small class="nudge-s" id="nudge-state">READY</small>
+          </button>
+
+          <div class="toast" id="hud-toast"></div>
+        </div>
+
+        <div id="overlay" class="overlay"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
