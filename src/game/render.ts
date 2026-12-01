@@ -400,12 +400,12 @@ export class Renderer {
     ctx.lineTo(halfW, baseY)
     ctx.closePath()
     const stone = ctx.createLinearGradient(0, top, 0, baseY)
-    stone.addColorStop(0, mix('#3b4d7a', '#7a4b5a', 1 - ratio))
-    stone.addColorStop(1, '#141b31')
+    stone.addColorStop(0, mix('#4b5f8f', '#8a5566', 1 - ratio))
+    stone.addColorStop(1, '#1b2237')
     ctx.fillStyle = stone
     ctx.fill()
-    ctx.strokeStyle = `rgba(${tone}, ${0.55 + shakeT * 0.45})`
-    ctx.lineWidth = 2.4
+    ctx.strokeStyle = `rgba(${tone}, ${0.7 + shakeT * 0.3})`
+    ctx.lineWidth = 3
     ctx.stroke()
 
     // arch stones
@@ -454,17 +454,40 @@ export class Renderer {
     }
     ctx.restore()
 
-    // shield emblem
+    // crest on the gate, clear of the drain gap
     ctx.beginPath()
-    ctx.moveTo(0, top - 12)
-    ctx.lineTo(11, top - 6)
-    ctx.lineTo(9, top + 8)
-    ctx.lineTo(0, top + 15)
-    ctx.lineTo(-9, top + 8)
-    ctx.lineTo(-11, top - 6)
+    ctx.moveTo(0, baseY - 30)
+    ctx.lineTo(8, baseY - 26)
+    ctx.lineTo(6.5, baseY - 15)
+    ctx.lineTo(0, baseY - 10)
+    ctx.lineTo(-6.5, baseY - 15)
+    ctx.lineTo(-8, baseY - 26)
     ctx.closePath()
     ctx.fillStyle = `rgba(${tone}, 0.9)`
     ctx.fill()
+    ctx.strokeStyle = 'rgba(6, 10, 20, 0.6)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+
+    // torches either side of the arch
+    for (const dir of [-1, 1]) {
+      const tx = dir * (halfW + 9)
+      const ty = top + 12
+      const flick = 0.72 + Math.sin(now * 0.017 + dir * 2) * 0.28
+      const torch = ctx.createRadialGradient(tx, ty, 1, tx, ty, 24)
+      torch.addColorStop(0, `rgba(255, 178, 88, ${0.5 * flick})`)
+      torch.addColorStop(1, 'rgba(255, 120, 40, 0)')
+      ctx.fillStyle = torch
+      ctx.beginPath()
+      ctx.arc(tx, ty, 24, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#2a1a24'
+      ctx.fillRect(tx - 2, ty + 6, 4, 12)
+      ctx.fillStyle = `rgba(255, 214, 140, ${0.6 + flick * 0.4})`
+      ctx.beginPath()
+      ctx.ellipse(tx, ty, 3, 5 + flick * 2.5, 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
 
     ctx.restore()
   }
@@ -590,9 +613,12 @@ export class Renderer {
       if (monster.hp < monster.maxHp || monster.type === 'boss') {
         const w = Math.max(20, r * 2.3)
         const y0 = y - r - 10
-        ctx.fillStyle = 'rgba(4, 8, 18, 0.72)'
+        ctx.fillStyle = 'rgba(8, 12, 26, 0.8)'
         roundRect(ctx, x - w / 2, y0, w, 4.4, 2.2)
         ctx.fill()
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)'
+        ctx.lineWidth = 0.8
+        ctx.stroke()
         ctx.fillStyle =
           monster.type === 'boss' ? '#c084ff' : monster.hp / monster.maxHp > 0.4 ? '#ff6b7a' : '#ffd166'
         roundRect(ctx, x - w / 2, y0, Math.max(0, (w * monster.hp) / monster.maxHp), 4.4, 2.2)

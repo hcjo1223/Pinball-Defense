@@ -1,5 +1,7 @@
 # 🏰 Ballwark: Pinball Siege
 
+![인게임 미리보기](docs/preview.png)
+
 핀볼 × 뱀서라이크 × 타워 디펜스. 공 하나로 성문을 지키는 세로형 아케이드 웹 게임 MVP입니다.
 순수 TypeScript + HTML5 Canvas로 만들었고(런타임 의존성 0), 효과음은 Web Audio API로 실시간 합성합니다.
 
