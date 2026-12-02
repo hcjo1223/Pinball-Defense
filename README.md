@@ -157,28 +157,80 @@ tests/                  geometry / flipper / waves / physics / plunger / upgrade
 1. `#app`이 `padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)`만큼 안으로 들어가고,
 2. `#stage`는 남은 박스 안에서 9:16을 유지한 채 가장 크게 자리 잡습니다(`--avail-w`/`--avail-h`).
    `100dvh`가 Safari 툴바가 보일 때만 줄어드는 값을 쓰므로, 툴바가 올라온 순간에도 보드가 상태바 밑으로 미끄지지 않습니다.
-   단, **폰 너비(≤600px)에서는 9:16을 버리고 `width: var(--avail-w); height: var(--avail-h)`로 박스를 그대로 채웁니다**(아래 “모바일 가로 여백 제거”).
+   단, **폰 너비(≤600px)에서는 세로를 다 쓰지 않고 가로를 먼저 채웁니다**(아래 “모바일 가로 여백 제거” · “좌우 잘림과 비율(PR #10)”).
 3. 캔버스·HUD·터치 레이어가 모두 `#stage` 기준 `inset: 0`이라, 상단 HUD(WAVE · 성문 · KILL · ♪/❚❚/NUDGE 레일)가 통째로 안전 영역 밑으로 내려갑니다.
 4. 터치 판정은 그대로 `canvas.getBoundingClientRect()` 기준이라 보드가 줄어들거나 내려가도 화면 좌/우가 플리퍼 좌/우와 1:1로 맞습니다.
-5. iOS의 툴바 슬라이드처럼 `visualViewport`만 바뀌는 경우도 `fit()`을 다시 돌려 재측정합니다.
-6. `@media (max-width: 600px)`에서는 `--safe-top: max(env(safe-area-inset-top, 0px), 48px)`로 **상단 48px을 보장**합니다. 일반 Safari 탭은 `env(safe-area-inset-top)`을 0px로 보고하기 때문에, 이 하한이 없으면 보드와 상단 HUD가 다이내믹 아일랜드/상태바 뒤로 다시 올라갑니다(393×730·`env()=0` 실측: HUD 상단이 화면 최상단에서 56.7px, 툴 레일 96.0px — 아일랜드 하단 54px보다 아래).
+5. iOS의 툴바 슬라이드처럼 `visualViewport`만 바뀌는 경우도 `fit()`을 다시 돌려 재측정합니다. 첫 페인트 뒤 0·60·250·800·1600ms에도 한 번씩 더 재고, `pageshow`·`visibilitychange`에서도 다시 잽니다.
+6. **iPhone Safari에서만** `--safe-top: max(env(safe-area-inset-top, 0px), 48px)`로 상단 48px을 보장합니다(`html.ios-safari`, `main.ts`가 UA로 판별). Safari는 페이지를 상태바 아래까지 그리고 `env(safe-area-inset-top)`을 0px로 보고하는 경우가 있어, 이 하한이 없으면 보드와 상단 HUD가 다이내믹 아일랜드/상태바 뒤로 다시 올라갑니다(393×730·`env()=0` 실측: HUD 상단이 화면 최상단에서 56.7px, 툴 레일 96.0px — 아일랜드 하단 54px보다 아래).
+   iOS Chrome(`CriOS`)·Edge·Firefox·Opera·Google 앱은 주소창이 웹뷰 **바깥**에 있어 페이지가 이미 상태바 아래에서 시작하므로, 같은 48px을 강제하면 주소창 밑에 검은 띠만 남고 보드 높이가 그만큼 줄어 비율이 눌립니다 — 이 브라우저들은 `env()` 값만 씁니다.
 
 ### 모바일 가로 여백 제거 (PR #9)
 
 PR #8까지는 폰에서도 `#stage`가 9:16 고정이라, 세로로 긴 폰 화면에서는 **좌우에 검은 기둥**이 남고 그 위에 베젤 링(좌우 5u ≈ 4.4px)까지 얹혀 보드가 "액자에 끼인" 것처럼 보였습니다. 폰은 9:16보다 훨씬 세로로 길어서 세로가 남고, 남는 세로를 9:16이 못 쓰니 가로가 줄어드는 구조였습니다.
 
-폰 너비(≤600px)에서는 비율 고정을 풀고 안전 영역 박스를 그대로 채웁니다.
+폰 너비(≤600px)에서는 비율 고정을 풀고 가로를 먼저 채웁니다.
 
 ```css
 @media (max-width: 600px) {
-  #app   { place-items: stretch; }              /* 중앙 정렬 대신 채우기 — 0.5px 틈도 안 남김 */
-  #stage { width: var(--avail-w); height: var(--avail-h); box-shadow: none; }  /* 베젤 제거 */
+  #stage {
+    width: min(100%, calc(var(--avail-h) * 9 / 16 * 1.05));  /* 가로 우선, 세로는 5%까지만 눌림 */
+    max-width: 100%; min-width: 0;
+    height: auto; aspect-ratio: 9 / 16; max-height: 100%;
+    box-shadow: none;                                       /* 베젤 제거 */
+  }
 }
 ```
 
 - `#stage`가 가로 100%가 되고, 캔버스·HUD·터치 레이어는 여전히 `inset: 0`이라 같은 박스를 공유합니다.
 - 보드 아트는 박스에 맞춰 늘어납니다(9:16 대비 실측 1.4~4.5% 차이). 이 도트 크기(1유닛 ≈ 0.87px)에서는 육안으로 구분되지 않고, 공·범퍼·플리퍼 모두 화면 끝까지 보입니다.
 - 데스크톱·태블릿(≥601px)은 기존 9:16 중앙 정렬 + 스텝 베젤 그대로입니다.
+- 높이가 남는 화면(스탠드얼론 등)은 `aspect-ratio` + `max-height`로 9:16에서 멈추고 위아래 얇은 띠만 남깁니다.
+
+### 모바일 좌우 잘림과 비율 (PR #10)
+
+PR #9 머지 뒤 iPhone Safari 실기기에서 **왼쪽 점수·오른쪽 `KILL` 칩과 플런저 레인이 화면 밖으로 잘리고** 보드가 옆으로 눌려 보였습니다(사용자 스크린샷 `IMG_2536`). 같은 페이지를 iOS Chrome으로 열면 좌우 잘림은 없었지만, 주소창 아래로 48px 검은 띠가 남아 보드가 세로로 눌려 보였습니다(`IMG_2537`).
+
+원인은 두 가지가 겹친 것입니다.
+
+1. **가로 크기가 뷰포트 단위(`100vw`)에서 왔다.** `#stage { width: var(--avail-w) }`는 `100vw`를 쓰는데, Safari가 툴바를 정리하는 동안(또는 페이지가 핀치된 상태에서) `100vw`가 실제로 배치된 박스와 어긋나면 `#stage`가 화면보다 넓어지고, `overflow: hidden`인 `#stage` 기준으로 그려지는 캔버스·HUD의 **오른쪽 끝이 화면 밖으로 나갔습니다**. 스크린샷에서 `KILL` 칩과 발사대 레인만 잘리고 왼쪽은 붙어 있던 이유입니다.
+2. **캔버스가 자기 CSS px 크기를 인라인으로 갖고 있었다.** `renderer.resize()`가 `canvas.style.width = '…px'`를 박아 두면, 그 값이 레이아웃보다 오래 살아남습니다. Safari가 툴바를 내린 뒤(또는 첫 페인트 때의 큰 박스로) 한 번이라도 큰 값이 들어가면 이후 재측정이 와도 캔버스는 옛 크기로 그려져 보드가 커진 채로 남습니다.
+
+그래서 크기의 출처를 **하나**로 모았습니다.
+
+```ts
+// main.ts — 화면에 실제로 보이는 폭이 상한
+const visibleW = Math.min(stage.getBoundingClientRect().width, window.innerWidth)
+stage.style.setProperty('--u', `${visibleW / 450}px`)
+renderer.resize(visibleW, devicePixelRatio)      // 백킹 스토어만. 인라인 px 없음
+```
+
+```css
+html, body, #app { width: 100%; max-width: 100%; overflow: hidden; }
+#app { position: fixed; inset: 0; }               /* 문서 스크롤·가로 넘침 원천 차단 */
+
+@media (max-width: 600px) {
+  #stage { width: min(100%, calc(var(--avail-h) * 9 / 16 * 1.05)); max-width: 100%; }
+  canvas#game { width: 100%; max-width: 100%; height: 100%; max-height: 100%; }
+}
+```
+
+- `#stage` 폭은 `100vw`가 아니라 **`#app`의 콘텐츠 박스 100%**이고 `max-width: 100%`가 인라인 폭까지 이깁니다. 그래서 어떤 이유로 박스가 커져도 보드는 화면을 넘지 못합니다.
+- 캔버스는 CSS만 따릅니다(`inset: 0` + `100%`). JS는 백킹 스토어 픽셀 수만 정합니다.
+- 높이가 짧은 Safari 탭(툴바 위 393×650 등)에서는 세로로 15~20% 눌리는 대신 **5%에서 멈추고 남는 폭을 좌우 얇은 띠로 돌려줍니다** — 둥근 범퍼가 타원이 되던 "비율 눌림"의 정체가 그것입니다.
+- iOS Chrome·Edge·Firefox·Opera·Google 앱은 48px 강제 여백 없이 `env()` 값만 쓰므로 주소창 바로 아래에서 보드가 시작합니다.
+- 페이지가 게임판 전체를 쓰고 두 엄지로 두드려 조작하므로, `gesturestart`·`dblclick`을 막아 **더블탭/핀치 확대**로 판이 밀려나는 일도 없앴습니다.
+
+| 고치기 전(왼쪽) · Safari 보드가 화면보다 넓어져 `KILL`·발사대가 잘린 상태 | 고친 후(오른쪽) · 같은 조건 |
+| --- |
+| ![before after](docs/mobile-overflow-before-after.png) |
+
+| 고치기 전(왼쪽) · iOS Chrome 393×700, 주소창 밑 48px 띠 + 눌린 보드 | 고친 후(오른쪽) · 띠 없이 9:16 |
+| --- |
+| ![chrome before after](docs/mobile-crios-topband-before-after.png) |
+
+| 고친 후 · Safari 393×650 (툴바로 높이가 짧은 경우, 좌우 19px 띠에서 멈춤) |
+| --- |
+| ![short](docs/mobile-short-toolbar-after.png) |
 
 | 고치기 전 · 393×730 (좌우 7.8px 여백 + 베젤) | 고친 후 · 같은 조건 (가로 0~393) |
 | --- | --- |
@@ -315,7 +367,7 @@ git push -f origin gh-pages
 - `plunger` — 스프링 위에서 출발·압축 후 발사, 아치를 통해 필드 진입, 일방통행 게이트로 역류 차단, 하단 성벽 봉쇄(어느 x에서 떨어뜨려도 성문으로만 배출), 레인 낙하 공 자동 재발사
 - `upgrades` — 카드 풀, 중첩 한도, 슬롯이 꽉 차면 설치 카드 제외, 효과 적용
 - `machine-levels` — 머신 Lv.1~3 수치 테이블(범퍼 범위·피해·2연타, 코일 2/4/7체·기절, 화로 화염 시간·주기 파동, 가속 배율·관통), 낮은 레벨부터 차례로 올라가는 강화 순서와 Lv.3 상한, 강화 카드의 조건부 등장과 소진, 실제 필드에서의 충격파 2연타·번개 대상 수·화염 파동·관통 통과(반사 없음)
-- `layout` — `viewport-fit=cover`와 `env(safe-area-inset-*)`, `#app` 패딩, 데스크톱 `#stage` 9:16 유지·폰 가로/세로 꽉 채우기·베젤 제거, HUD·캔버스가 같은 박스(inset: 0)에 묶여 잘리지 않는지
+- `layout` — `viewport-fit=cover`와 `env(safe-area-inset-*)`, `#app` 패딩, 데스크톱 `#stage` 9:16 유지·폰 가로 꽉 채우기·베젤 제거, HUD·캔버스가 같은 박스(inset: 0)에 묶여 잘리지 않는지, 폰 폭이 `100vw`가 아니라 `100%`에서 오는지(가로 넘침 차단), 48px 상단 하한이 `html.ios-safari`에만 걸리는지, 캔버스에 인라인 px 크기를 쓰지 않는지, 짧은 화면에서 눌림이 5%로 제한되는지
 - `ui` — 타이틀/플레이/업그레이드/일시정지/게임오버 화면과 HUD 수치, 머신 레벨 태그 표시
 - `game` — 상태 머신, 웨이브 클리어 → 카드 3장 → 다음 웨이브, 성문 붕괴 → 게임오버, 봇 플레이로 웨이브 1 클리어
 - `ui` — 타이틀/플레이/업그레이드/일시정지/게임오버 화면과 HUD 수치

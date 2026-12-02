@@ -86,18 +86,23 @@ export class Renderer {
   /**
    * Fits the display canvas. The backing store is a whole-number multiple of
    * the dot canvas so no dot is ever a fraction of a pixel, and CSS scales the
-   * result to the stage box. The canvas has no ratio of its own: it takes the
-   * stage's width and height as they come, so a phone's full-width stage is
-   * covered edge to edge and a desktop's 9:16 stage is respected by the stage
-   * rule, not by a letterbox painted here.
+   * result to the stage box. The canvas has no ratio and no size of its own: it
+   * takes the stage's box as it comes (`inset: 0` + `width/height: 100%` in
+   * style.css), so a phone's full-width stage is covered edge to edge and a
+   * desktop's 9:16 stage is respected by the stage rule, not by a letterbox
+   * painted here.
+   *
+   * Only the backing store is touched here. An inline `style.width/height` in
+   * CSS pixels is deliberately never written: it outlives the layout that
+   * produced it, so after Safari settles a toolbar (or the page is pinched) the
+   * canvas keeps drawing at the old, larger box and the board's right edge —
+   * the KILL chip and the plunger lane — slides off the glass.
    */
-  resize(cssWidth: number, cssHeight: number, dpr: number): void {
+  resize(cssWidth: number, dpr: number): void {
     const wanted = cssWidth * Math.min(dpr, 2.5)
     const factor = Math.max(1, Math.round(wanted / DOT_W))
     this.canvas.width = DOT_W * factor
     this.canvas.height = DOT_H * factor
-    this.canvas.style.width = `${cssWidth}px`
-    this.canvas.style.height = `${cssHeight}px`
     this.ctx.imageSmoothingEnabled = false
     this.buildBackground()
   }

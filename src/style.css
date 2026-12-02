@@ -56,16 +56,22 @@
 }
 
 /*
- * On a phone the top inset cannot be trusted. A normal iPhone Safari tab (and
- * most in-app webviews) reports env(safe-area-inset-top) as 0px, so the old
- * fallback of 0 slid the stage, and with it the WAVE · 성문 · KILL bar and the
+ * The top inset cannot be trusted on a phone. A normal iPhone Safari tab (and
+ * most in-app webviews) reports env(safe-area-inset-top) as 0px, so a 0px
+ * fallback slid the stage, and with it the WAVE · 성문 · KILL bar and the
  * ♪ ❚❚ NUDGE rail, up under the Dynamic Island and the status bar. Phone-width
- * screens therefore get a floor of 48px — just enough to clear the island and
- * status bar while keeping as much of the board's height as possible — while
- * every larger surface keeps the browser's own insets.
+ * screens inside Safari (`html.ios-safari`, set from main.ts) therefore get a
+ * floor of 48px — just enough to clear the island and status bar while keeping
+ * as much of the board's height as possible.
+ *
+ * Every other iOS browser (Chrome/CriOS, Edge, Firefox, Opera, the Google app)
+ * and Android Chrome put their address bar *outside* the web view: the page
+ * already starts below the status bar, so the same 48px floor left a black band
+ * under the address bar and squeezed the board's height for nothing. Those keep
+ * the browser's own insets (usually 0px).
  */
 @media (max-width: 600px) {
-  :root {
+  html.ios-safari {
     --safe-top: max(env(safe-area-inset-top, 0px), 48px);
   }
 }
@@ -79,6 +85,8 @@ html,
 body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
   height: 100%;
   background: #05070f;
   color: #e9f3ff;
@@ -92,11 +100,21 @@ body {
 }
 
 #app {
+  /*
+   * Pinned to the viewport instead of flowing in the document: a fixed box is
+   * measured by the browser from the viewport itself, so nothing the board does
+   * (a canvas one pixel too wide, a HUD row that cannot shrink) can scroll or
+   * widen the page and drag the right edge off the glass.
+   */
+  position: fixed;
+  inset: 0;
   display: grid;
   place-items: center;
   width: 100%;
+  max-width: 100%;
   height: 100vh;
   height: var(--vh);
+  overflow: hidden;
   /* keeps the board, its HUD and the touch surface clear of the notch and the
      home indicator; the stage shrinks to fit the remaining box instead of
      sliding under the status bar */
@@ -121,27 +139,40 @@ body {
 }
 
 /*
- * Phones: the board owns the whole usable screen.
+ * Phones: the board owns the whole usable width.
  *
  * A phone screen is further from 9:16 than a tablet or a desktop window, so
  * fitting a 9:16 box inside the safe area left two black pillars down the
  * sides (plus the bezel ring, another 5u each side) and the board looked
  * narrow and framed instead of filling the device. On phone-width screens the
- * stage stretches to the safe-area box instead: no side gap, no bezel, HUD and
- * canvas still `inset: 0` on that same box, so the WAVE · 성문 · KILL bar and
- * the ♪ ❚❚ NUDGE rail keep their place and the thumbs keep the full width.
- * The board's 450x800 art is scaled to the box (≤ few % off square, invisible
- * at this dot size); desktop and tablet keep the 9:16 arcade cabinet.
+ * stage takes the safe-area box: no side gap, no bezel, HUD and canvas still
+ * `inset: 0` on that same box, so the WAVE · 성문 · KILL bar and the ♪ ❚❚ NUDGE
+ * rail keep their place and the thumbs keep the full width.
+ *
+ * The width is `100%` of #app's content box and never a viewport unit. `100vw`
+ * is what broke Safari: when it disagreed with the laid-out box (toolbars
+ * settling, a pinched page) the stage grew past the glass and both sides of the
+ * board were cut, so the width, the HUD scale and the canvas all come from the
+ * one box the browser actually laid out.
+ *
+ * Height and width: the box is capped to the art's own 9:16 whenever the
+ * screen has spare height (`aspect-ratio` + `max-height: 100%`, centred, so a
+ * tall standalone screen gets two thin bands instead of fat, squashed art).
+ * When the height is the binding constraint — a Safari tab with its toolbar
+ * up — the box stops at 5% off square and gives the rest back as two narrow
+ * side bands, because a board squeezed 15-20% turns every round bumper into an
+ * ellipse and is what "비율이 눌려 보인다" actually is. `--avail-h` is #app's
+ * own content height, so this stays a pure-CSS decision with no viewport unit
+ * the browser can disagree with.
  */
 @media (max-width: 600px) {
-  #app {
-    /* stretch, not center: no sub-pixel sliver can open at the edges */
-    place-items: stretch;
-  }
-
   #stage {
-    width: var(--avail-w);
-    height: var(--avail-h);
+    width: min(100%, calc(var(--avail-h) * 9 / 16 * 1.05));
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    aspect-ratio: 9 / 16;
+    max-height: 100%;
     box-shadow: none;
   }
 }
@@ -151,7 +182,9 @@ canvas#game {
   inset: 0;
   display: block;
   width: 100%;
+  max-width: 100%;
   height: 100%;
+  max-height: 100%;
   touch-action: none;
   image-rendering: pixelated;
   image-rendering: crisp-edges;

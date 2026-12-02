@@ -45,24 +45,67 @@ ui.setMuted(audio.muted)
 
 // --------------------------------------------------------------------- layout
 
+/**
+ * Which iOS browser is this? Only Safari paints the page under the status bar:
+ * in a normal tab (and in a home-screen app) the top of the document is behind
+ * the Dynamic Island, and Safari sometimes reports `env(safe-area-inset-top)`
+ * as 0px there, so style.css keeps a 48px floor for `html.ios-safari`.
+ * Chrome (CriOS), Edge, Firefox, Opera and the Google app put their own address
+ * bar outside the web view and hand the page a box that already starts below
+ * the status bar, so that floor is only a wasted black band and a shorter,
+ * squashed board on those browsers.
+ */
+function markBrowser(): void {
+  const ua = navigator.userAgent
+  const isIOS =
+    /iP(hone|ad|od)/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1)
+  const isSiblingBrowser = /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua)
+  if (isIOS && !isSiblingBrowser) document.documentElement.classList.add('ios-safari')
+}
+markBrowser()
+
+/**
+ * The stage box is the only source of truth for the HUD scale and the canvas
+ * backing store. Both are clamped to the glass: if the layout ever hands back a
+ * box wider than what the player can see (Safari settling a toolbar, or the page
+ * left pinched from an earlier tap), sizing to it pushes the KILL chip and the
+ * right plunger lane off the right edge.
+ */
 function fit(): void {
   const rect = stage!.getBoundingClientRect()
   if (rect.width < 1) return
-  stage!.style.setProperty('--u', `${rect.width / 450}px`)
-  renderer.resize(rect.width, rect.height, window.devicePixelRatio || 1)
+  const visibleW = Math.min(rect.width, window.innerWidth || rect.width)
+  stage!.style.setProperty('--u', `${visibleW / 450}px`)
+  renderer.resize(visibleW, window.devicePixelRatio || 1)
 }
 
 fit()
 window.addEventListener('resize', fit)
 window.addEventListener('orientationchange', () => window.setTimeout(fit, 120))
+window.addEventListener('pageshow', fit)
 // iOS Safari reports the usable box through visualViewport; the toolbars slide
 // away without a window resize, and the stage has to re-measure so the HUD and
 // the flipper thumbs stay inside the safe area.
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', fit)
+  window.visualViewport.addEventListener('scroll', fit)
 }
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => fit()).observe(stage)
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) fit()
+})
+// Safari reports its final safe area and toolbar height a few frames after the
+// first paint. Re-measure on the way, so the board can never be left at the
+// size of a viewport that no longer exists.
+for (const delay of [0, 60, 250, 800, 1600]) window.setTimeout(fit, delay)
+
+// The board is the whole screen and is played by tapping: a stray double tap or
+// pinch must not zoom the page, which would shift the board and put the flippers
+// under the toolbar.
+for (const type of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) {
+  document.addEventListener(type, (event) => event.preventDefault(), { passive: false })
 }
 
 // ---------------------------------------------------------------------- input

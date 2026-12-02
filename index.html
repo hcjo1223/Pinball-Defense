@@ -23,9 +23,12 @@
          style.css: `viewport-fit=cover` in the viewport meta above lets
          env(safe-area-inset-*) report the Dynamic Island / status bar height,
          and #app pads itself by that much so the top HUD (WAVE · 성문 · KILL)
-         never sits under it. A normal Safari tab reports env() as 0px, so on
-         phone-width screens style.css also forces a 48px top floor, and fills
-         the whole usable box instead of a centred 9:16 one. -->
+         never sits under it. Only iPhone Safari (whether it reports env() as
+         0px or not) also gets a 48px top floor — Chrome, Edge and Firefox on
+         iOS put their address bar outside the web view, so a floor there would
+         only be a wasted black band. On phone-width screens the stage takes the
+         full width of #app (never `100vw`), fills the usable height and stops
+         at 5% off the art's 9:16 rather than squashing the board. -->
     <div id="app">
       <div id="stage">
         <canvas id="game" width="450" height="800"></canvas>
