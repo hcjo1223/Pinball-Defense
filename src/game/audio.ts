@@ -139,6 +139,10 @@ export class AudioEngine {
       case 'launch':
         this.tone('sine', 220, 900, 0.2, 0.07)
         break
+      case 'plunger':
+        this.tone('triangle', 150, 70, 0.1, 0.05)
+        this.noise(0.06, 0.02, 800)
+        break
       case 'gateHit':
         this.tone('sine', 160, 48, 0.32, 0.2)
         this.noise(0.18, 0.1, 700)

@@ -21,8 +21,110 @@ export const RESPAWN_DELAY = 1.15
 /** Monster spawn point at the top of the board. */
 export const SPAWN: Vec = { x: 225, y: 104 }
 
-/** Where a (re)launched ball leaves the gate-side launcher. */
-export const LAUNCH = { x: 225, y: 664, speed: 1370 }
+/**
+ * Every castle wall is a capsule of this radius, and the stone art is painted
+ * to the same surface, so what the player sees is exactly what the ball hits.
+ */
+export const WALL_R = 5.5
+
+export interface WallSeg {
+  ax: number
+  ay: number
+  bx: number
+  by: number
+  r: number
+}
+
+/**
+ * The plunger (shooter) lane: a narrow channel along the right edge, walled off
+ * from the playfield by the inner wall. The shot climbs the lane, hits the arch
+ * over the mouth, and drops into the top-right of the field.
+ */
+export const LANE = {
+  /** Centreline of the lane's inner wall (the field's right boundary). */
+  innerX: 394,
+  /** Ball centre line inside the lane. */
+  cx: 415,
+  /** Top end of the inner wall: the one-way mouth opens above this. */
+  mouthY: 140,
+  /** Where the inner wall meets the lower-right ramp. */
+  baseY: 624,
+  /** Lane floor (spring base) and the spring plate the ball rests on. */
+  floorY: 624,
+  plateY: 598,
+  /** Spring compression before the shot, in logical units. */
+  squash: 11,
+  /** Muzzle speed of a full plunger shot. */
+  speed: 1430,
+}
+
+/** Arch ceiling over the lane mouth: quarter ellipse, top wall -> outer wall. */
+export const ARCH: Vec[] = (() => {
+  const cx = 322
+  const cy = 104
+  const rx = PLAY.right - cx
+  const ry = cy - PLAY.top
+  const points: Vec[] = []
+  const steps = 6
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * (Math.PI / 2)
+    points.push({ x: cx + rx * Math.sin(a), y: cy - ry * Math.cos(a) })
+  }
+  return points
+})()
+
+/**
+ * One-way gate across the lane mouth. `nx`/`ny` point into the playfield: the
+ * gate only collides with a ball that is moving back toward the lane.
+ */
+export const LANE_GATE = {
+  ax: LANE.innerX - 3,
+  ay: LANE.mouthY - 2,
+  bx: LANE.innerX - 3,
+  by: 58,
+  r: 4,
+  nx: -1,
+  ny: 0,
+}
+
+const archWalls: WallSeg[] = ARCH.slice(1).map((point, index) => ({
+  ax: ARCH[index].x,
+  ay: ARCH[index].y,
+  bx: point.x,
+  by: point.y,
+  r: WALL_R,
+}))
+
+/**
+ * Stone walls of the lower castle. The ramps run straight from the outer walls
+ * to the gate posts, so the only way out of the field is the drain between the
+ * flipper tips in front of the gate.
+ */
+export const WALLS: WallSeg[] = [
+  // lower-left ramp: outer wall -> gate post
+  { ax: PLAY.left, ay: 592, bx: 180, by: 736, r: WALL_R },
+  // gate posts: keep the drained ball between the posts under the wall
+  { ax: 180, ay: 736, bx: 180, by: 812, r: 4 },
+  // lower-right ramp: lane wall base -> gate post
+  { ax: LANE.innerX, ay: LANE.baseY, bx: 270, by: 736, r: WALL_R },
+  { ax: 270, ay: 736, bx: 270, by: 812, r: 4 },
+  // plunger lane inner wall
+  { ax: LANE.innerX, ay: LANE.baseY, bx: LANE.innerX, by: LANE.mouthY, r: WALL_R },
+  // plunger lane floor (the spring base)
+  {
+    ax: LANE.innerX + WALL_R,
+    ay: LANE.floorY + WALL_R,
+    bx: PLAY.right,
+    by: LANE.floorY + WALL_R,
+    r: WALL_R,
+  },
+  // arch over the lane mouth
+  ...archWalls,
+]
+
+/** Vertical offset the spring is pushed down while charging, in seconds. */
+export const PLUNGER_CHARGE = 0.14
+export const PLUNGER_RECOIL = 0.2
 
 export const FLIPPER_LEFT = {
   pivot: { x: 140, y: 700 },
@@ -39,12 +141,6 @@ export const FLIPPER_RIGHT = {
   restAngle: Math.PI - 0.56,
   activeAngle: Math.PI + 0.62,
 }
-/** Angled lower guide rails that funnel the ball onto the flipper pivots. */
-export const GUIDES: { ax: number; ay: number; bx: number; by: number }[] = [
-  { ax: PLAY.left, ay: 592, bx: 106, by: 664 },
-  { ax: PLAY.right, ay: 592, bx: 344, by: 664 },
-]
-export const GUIDE_R = 6
 
 /** Monster walkways: centre lane plus mirrored side lanes. */
 export const PATHS: Vec[][] = [
@@ -69,12 +165,12 @@ export const PATHS: Vec[][] = [
   ],
   [
     { x: 225, y: 104 },
-    { x: 264, y: 156 },
-    { x: 302, y: 232 },
-    { x: 310, y: 344 },
-    { x: 306, y: 452 },
-    { x: 282, y: 556 },
-    { x: 246, y: 672 },
+    { x: 260, y: 156 },
+    { x: 296, y: 232 },
+    { x: 304, y: 344 },
+    { x: 300, y: 452 },
+    { x: 276, y: 556 },
+    { x: 242, y: 672 },
     { x: 225, y: 744 },
   ],
 ]
@@ -119,9 +215,9 @@ export function samplePath(index: number, s: number): Vec {
 /** Free machine slots on the field (edges of the board, off the walkways). */
 export const MACHINE_SLOTS: Vec[] = [
   { x: 84, y: 306 },
-  { x: 366, y: 306 },
+  { x: 350, y: 306 },
   { x: 84, y: 468 },
-  { x: 366, y: 468 },
+  { x: 350, y: 468 },
   { x: 104, y: 574 },
-  { x: 346, y: 574 },
+  { x: 340, y: 574 },
 ]

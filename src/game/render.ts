@@ -15,10 +15,12 @@ import {
   FLIPPER_RIGHT,
   GATE,
   H,
+  LANE,
   MACHINE_SLOTS,
   PLAY,
   SPAWN,
   W,
+  WALL_R,
 } from './constants'
 import type { Flipper } from './flipper'
 import type { Game } from './game'
@@ -36,7 +38,7 @@ import {
 } from '../render/pixels'
 import { blitSprite } from '../render/SpriteSheet'
 import { ballSkin, buildSpriteLibrary, type SpriteLibrary } from '../render/sprites'
-import { CASTLE_TOP, GATE_DOTS, drawSlot, paintBoard } from '../render/tiles'
+import { GATE_DOTS, drawSlot, paintBoard } from '../render/tiles'
 
 const C = {
   iron: '#0b1220',
@@ -126,6 +128,7 @@ export class Renderer {
     if (this.bg) p.drawImage(this.bg, 0, 0)
     else paintBoard(p)
 
+    this.drawPlunger(p, world, now)
     this.drawPortal(p, world, now)
     this.drawSlots(p, world)
     this.drawGate(p, world, now)
@@ -204,6 +207,56 @@ export class Renderer {
     }
   }
 
+  /**
+   * The plunger lane's spring: a coil that squashes under the charge and snaps
+   * back when the shot leaves. Drawn under the ball so the ball rides the plate.
+   */
+  private drawPlunger(p: CanvasRenderingContext2D, world: World, now: number): void {
+    const x0 = snap(LANE.innerX + WALL_R) + 1
+    const x1 = snap(PLAY.right) - 1
+    const midX = Math.round((x0 + x1) / 2)
+    const plateY = snap(LANE.plateY + world.plunger.squash)
+    const floorY = snap(LANE.floorY)
+    const squash = world.plunger.squash
+
+    // shaft and coil: alternating bars so the spring reads as a coiled rod
+    p.fillStyle = '#2a2033'
+    fillDots(p, midX - 1, plateY + 3, 2, Math.max(1, floorY - plateY - 3))
+    for (let y = plateY + 3; y < floorY - 1; y += 2) {
+      const wide = (y - plateY) % 4 === 1 ? 0 : 1
+      p.fillStyle = '#7d8aa8'
+      fillDots(p, x0 + 2 + wide, y, x1 - x0 - 4 - wide * 2, 1)
+      p.fillStyle = '#b9c6e0'
+      fillDots(p, x0 + 3 + wide, y, Math.max(1, x1 - x0 - 8 - wide * 2), 1)
+    }
+
+    // plate (the ball sits on this)
+    p.fillStyle = '#0b1220'
+    fillDots(p, x0 - 1, plateY, x1 - x0 + 2, 4)
+    p.fillStyle = '#c3cfe6'
+    fillDots(p, x0, plateY, x1 - x0, 2)
+    p.fillStyle = '#6d7d9c'
+    fillDots(p, x0, plateY + 2, x1 - x0, 1)
+
+    // launch streaks while the spring snaps back
+    const firing = world.plunger.phase === 'release'
+    const charge = world.plunger.phase === 'charge' ? world.plunger.t : 0
+    if (firing || charge > 0.05) {
+      const strength = firing ? 1 - world.plunger.t : charge
+      p.globalAlpha = 0.25 + strength * 0.45
+      p.fillStyle = firing ? '#bde9ff' : '#ffd166'
+      for (let i = 0; i < 3; i++) {
+        const lineY = plateY - 4 - i * 4 - Math.round((now / 40) % 4)
+        fillDots(p, x0 + 2 + i * 4, lineY, 3, 1)
+      }
+      p.globalAlpha = 1
+    }
+    if (Math.abs(squash) > 0.4) {
+      p.fillStyle = 'rgba(255, 209, 102, 0.5)'
+      fillDots(p, x0, plateY + 4, x1 - x0, 1)
+    }
+  }
+
   private drawSlots(p: CanvasRenderingContext2D, world: World): void {
     for (const slot of MACHINE_SLOTS) {
       const occupied = world.machines.some((m) => m.x === slot.x && m.y === slot.y)
@@ -278,10 +331,12 @@ export class Renderer {
     fillDots(p, GATE_DOTS.cx - 2, bottom - 8, 4, 2)
     fillDots(p, GATE_DOTS.cx - 1, bottom - 6, 2, 3)
 
-    // torches flanking the gate, mounted on the wall's battlements
+    // torches flanking the gate, standing on the castle ramps
     const flameFrame = Math.floor(now / 140) % 4
-    const torchY = CASTLE_TOP - 5
-    for (const tx of [58, 167]) {
+    for (const [tx, torchY] of [
+      [84, 352],
+      [141, 352],
+    ] as const) {
       p.fillStyle = '#2a1a24'
       p.fillRect(tx - 1, torchY + 4, 3, 6)
       p.fillStyle = '#4a3320'
@@ -486,10 +541,10 @@ export class Renderer {
 
     // dark base plate under the metal
     p.fillStyle = '#091320'
-    dotLine(p, px, py, tipX, tipY, thickness + 2)
+    dotLine(p, px, py, tipX, tipY, thickness + 3)
 
     // metal body
-    p.fillStyle = flipper.active ? blend('#4fa8dd', '#ffffff', hot * 0.4) : '#3f7fae'
+    p.fillStyle = flipper.active ? blend('#5bc0f0', '#ffffff', hot * 0.4) : '#4a9bd0'
     dotLine(p, px, py, tipX, tipY, thickness)
     p.fillStyle = '#8fd8f6'
     dotLine(p, px + nx * 1.2, py + ny * 1.2, tipX + nx * 1.2, tipY + ny * 1.2, 2)
@@ -626,4 +681,4 @@ function createTransform(p: CanvasRenderingContext2D): void {
 }
 
 /** Re-exported so geometry constants stay in one place for the renderer. */
-export const BOARD = { W, H, PLAY, FLIPPER_LEFT, FLIPPER_RIGHT, GATE, CASTLE_TOP }
+export const BOARD = { W, H, PLAY, FLIPPER_LEFT, FLIPPER_RIGHT, GATE, LANE }

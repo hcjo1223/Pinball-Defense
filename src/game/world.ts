@@ -5,17 +5,21 @@ import {
   DRAIN_PENALTY,
   FLIPPER_LEFT,
   FLIPPER_RIGHT,
+  GATE,
   GATE_MAX_HP,
   GRAVITY,
-  GUIDE_R,
-  GUIDES,
   H,
-  LAUNCH,
+  LANE,
+  LANE_GATE,
   MACHINE_SLOTS,
   MAX_BALL_SPEED,
   PATH_INFO,
+  PLUNGER_CHARGE,
+  PLUNGER_RECOIL,
   PLAY,
   RESPAWN_DELAY,
+  WALL_R,
+  WALLS,
   W,
 } from './constants'
 import { Flipper } from './flipper'
@@ -32,6 +36,7 @@ import { RNG } from './rng'
 import { buildWave, type SpawnEntry } from './waves'
 
 export type GameEventType =
+  | 'plunger'
   | 'launch'
   | 'wall'
   | 'flipper'
@@ -80,6 +85,17 @@ export interface Popup {
   size: number
   life: number
   maxLife: number
+}
+
+export type PlungerPhase = 'idle' | 'charge' | 'release'
+
+/** The visible state of the plunger spring (read by the renderer). */
+export interface Plunger {
+  phase: PlungerPhase
+  /** Progress through the current phase, 0..1. */
+  t: number
+  /** How far the spring plate is pushed down, in logical units. */
+  squash: number
 }
 
 export interface Arc {
@@ -143,6 +159,7 @@ export class World {
   events: GameEvent[] = []
 
   gate = { hp: GATE_MAX_HP, maxHp: GATE_MAX_HP, flash: 0 }
+  plunger: Plunger = { phase: 'idle', t: 0, squash: 0 }
 
   spawnQueue: SpawnEntry[] = []
   wave = 0
@@ -247,23 +264,109 @@ export class World {
   }
 
   launchBall(angle = 0): Ball {
-    const speed = LAUNCH.speed
-    const ball = createBall(
-      LAUNCH.x + Math.sin(angle) * 6,
-      LAUNCH.y,
-      Math.sin(angle) * speed * 0.55,
-      -Math.cos(angle) * speed,
-      this.ballRadius,
-    )
+    // Only one ball can sit on the spring; an older one is let go (it will be
+    // caught by the lane watchdog and shot again).
+    for (const other of this.balls) other.held = false
+    const ball = createBall(LANE.cx, LANE.plateY - this.ballRadius, 0, 0, this.ballRadius)
+    ball.held = true
+    ball.launchAngle = angle
     if (this.mods.fireLevel > 0) ball.fireT = 999
     this.balls.push(ball)
-    this.events.push({ type: 'launch', x: ball.x, y: ball.y })
+    this.plunger.phase = 'charge'
+    this.plunger.t = 0
+    this.plunger.squash = 0
+    this.events.push({ type: 'plunger', x: LANE.cx, y: LANE.plateY })
     return ball
+  }
+
+  /** Pulls the spring and lets go: the ball is on its way up the lane. */
+  private fireBall(ball: Ball, power: number): void {
+    ball.held = false
+    ball.laneT = 0
+    ball.x = LANE.cx
+    ball.y = LANE.plateY - ball.r
+    ball.vx = Math.sin(ball.launchAngle) * LANE.speed * 0.45 * power
+    ball.vy = -LANE.speed * power
+    this.shake = Math.max(this.shake, 2.5)
+    this.events.push({ type: 'launch', x: ball.x, y: ball.y })
+  }
+
+  private fireHeldBall(): void {
+    this.plunger.phase = 'release'
+    this.plunger.t = 0
+    this.plunger.squash = 0
+    const held = this.balls.find((ball) => ball.held)
+    if (held) this.fireBall(held, 1)
+  }
+
+  /** Fires the spring right away instead of waiting out the charge. */
+  releasePlunger(): boolean {
+    if (!this.balls.some((ball) => ball.held)) return false
+    this.fireHeldBall()
+    return true
+  }
+
+  /**
+   * Runs the spring: charge, shot, recoil. Also re-shoots any ball that found
+   * its way back into the lane, so the lane can never swallow a ball for good.
+   */
+  private updatePlunger(dt: number): void {
+    if (this.plunger.phase === 'charge') {
+      this.plunger.t = Math.min(1, this.plunger.t + dt / PLUNGER_CHARGE)
+      this.plunger.squash = LANE.squash * this.plunger.t * this.plunger.t
+      const held = this.balls.find((ball) => ball.held)
+      if (held) {
+        held.x = LANE.cx
+        held.y = LANE.plateY - held.r + this.plunger.squash
+        held.vx = 0
+        held.vy = 0
+      }
+      if (this.plunger.t >= 1) this.fireHeldBall()
+    } else if (this.plunger.phase === 'release') {
+      this.plunger.t = Math.min(1, this.plunger.t + dt / PLUNGER_RECOIL)
+      this.plunger.squash = -2.6 * Math.sin(this.plunger.t * Math.PI) * (1 - this.plunger.t)
+      if (this.plunger.t >= 1) {
+        this.plunger.phase = 'idle'
+        this.plunger.t = 0
+        this.plunger.squash = 0
+      }
+    }
+
+    for (const ball of this.balls) {
+      if (ball.held) continue
+      const inLane = ball.x > LANE.innerX + WALL_R + 1 && ball.y > LANE.mouthY - 30
+      if (!inLane) {
+        ball.laneT = 0
+        continue
+      }
+      if (Math.hypot(ball.vx, ball.vy) > 90) {
+        ball.laneT = 0
+        continue
+      }
+      ball.laneT += dt
+      if (ball.laneT > 0.35) {
+        ball.laneT = 0
+        this.fireBall(ball, 0.94)
+        if (this.plunger.phase === 'idle') {
+          this.plunger.phase = 'release'
+          this.plunger.t = 0
+        }
+      }
+    }
   }
 
   /** Extra permanent ball (multiball upgrade). */
   addBall(): void {
-    this.launchBall(this.rng.range(-0.22, 0.22))
+    const angle = this.rng.range(-0.22, 0.22)
+    const ball = createBall(LANE.cx, LANE.plateY - this.ballRadius, 0, 0, this.ballRadius)
+    ball.launchAngle = angle
+    if (this.mods.fireLevel > 0) ball.fireT = 999
+    this.balls.push(ball)
+    this.fireBall(ball, 0.94)
+    if (this.plunger.phase === 'idle') {
+      this.plunger.phase = 'release'
+      this.plunger.t = 0
+    }
   }
 
   private spawnTempBall(x: number, y: number): void {
@@ -308,6 +411,7 @@ export class World {
     if (this.comboTimer === 0) this.combo = 0
 
     this.spawnDue()
+    this.updatePlunger(dt)
     for (const flipper of this.flippers) flipper.update(dt)
     this.updateMonsters(dt)
     for (const machine of this.machines) {
@@ -336,6 +440,8 @@ export class World {
 
   private updateBall(ball: Ball, dt: number): void {
     if (!ball.alive) return
+    // A ball on the plunger is owned by the spring until it is fired.
+    if (ball.held) return
     for (const [id, remaining] of ball.hitCooldowns) {
       const next = remaining - dt
       if (next <= 0) ball.hitCooldowns.delete(id)
@@ -385,6 +491,9 @@ export class World {
     this.collideMonsters(ball)
 
     if (ball.y - ball.r > H + 40 || ball.x < PLAY.left - 120 || ball.x > PLAY.right + 120) {
+      this.popBall(ball, true)
+    } else if (ball.y - ball.r > GATE.top + 10 && Math.abs(ball.x - GATE.cx) < GATE.halfW + 6) {
+      // swallowed by the castle gate (the only drain the walls leave open)
       this.popBall(ball, true)
     }
   }
@@ -437,16 +546,16 @@ export class World {
       if (ball.vy < 0) ball.vy = -ball.vy * 0.6
     }
 
-    for (const guide of GUIDES) {
+    for (const wall of WALLS) {
       const hit = circleSegment(
         ball.x,
         ball.y,
         ball.r,
-        guide.ax,
-        guide.ay,
-        guide.bx,
-        guide.by,
-        GUIDE_R,
+        wall.ax,
+        wall.ay,
+        wall.bx,
+        wall.by,
+        wall.r,
       )
       if (!hit) continue
       ball.x += hit.nx * hit.depth
@@ -456,6 +565,31 @@ export class World {
         const e = 0.5
         ball.vx -= (1 + e) * vn * hit.nx
         ball.vy -= (1 + e) * vn * hit.ny
+      }
+    }
+
+    // One-way gate at the lane mouth: it only exists for a ball trying to
+    // travel back into the plunger lane, so the shot can always get out.
+    if (ball.vx * LANE_GATE.nx + ball.vy * LANE_GATE.ny < 0) {
+      const hit = circleSegment(
+        ball.x,
+        ball.y,
+        ball.r,
+        LANE_GATE.ax,
+        LANE_GATE.ay,
+        LANE_GATE.bx,
+        LANE_GATE.by,
+        LANE_GATE.r,
+      )
+      if (hit) {
+        ball.x += hit.nx * hit.depth
+        ball.y += hit.ny * hit.depth
+        const vn = ball.vx * hit.nx + ball.vy * hit.ny
+        if (vn < 0) {
+          const e = 0.45
+          ball.vx -= (1 + e) * vn * hit.nx
+          ball.vy -= (1 + e) * vn * hit.ny
+        }
       }
     }
   }

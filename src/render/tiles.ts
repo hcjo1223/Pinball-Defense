@@ -2,18 +2,19 @@
  * Board & terrain painting.
  *
  * The static half of the playfield — 16 x 16 dot terrain tiles, the three dirt
- * lanes described by `PATH_INFO`, the castle wall and the guide rails — is
- * painted once into a quarter-size offscreen canvas and blitted every frame.
- * Nothing here moves, so it is cached; animated pieces (gate door, torches,
- * portal, machines) are drawn live by the renderer on top.
+ * lanes described by `PATH_INFO`, the wooden plunger lane, the castle walls and
+ * the gate — is painted once into a quarter-size offscreen canvas and blitted
+ * every frame. Nothing here moves, so it is cached; animated pieces (gate door,
+ * torches, portal, machines, the plunger spring) are drawn live by the renderer.
+ *
+ * Every stone wall is painted from the same `WALLS` list the physics collides
+ * against, so the top of the masonry and the surface the ball bounces off are
+ * the same line.
  */
-import { GUIDES, PATH_INFO, PLAY } from '../game/constants'
-import { DOT_H, DOT_W, fillDots, hash01, snap, strokeDots } from './pixels'
+import { ARCH, LANE, LANE_GATE, PATH_INFO, PLAY, WALLS, WALL_R } from '../game/constants'
+import { DOT_H, DOT_W, dotLine, fillDots, hash01, snap, strokeDots } from './pixels'
 
 export const TILE = 16
-
-/** Dot row where the courtyard grass ends and the castle wall begins. */
-export const CASTLE_TOP = 362
 
 /** Gate opening in dots (mirrors constants.GATE: cx 225, halfW 45, top 736). */
 export const GATE_DOTS = {
@@ -33,6 +34,7 @@ const GRAVEL = ['#6d6757', '#7d7664', '#59544a']
 const STONE = ['#2b3a63', '#324470', '#26324f']
 const STONE_DARK = '#151d33'
 const STONE_LIGHT = '#4a5f8f'
+const STONE_FACE = '#31426e'
 const IRON = '#0b1220'
 
 interface Seg {
@@ -40,6 +42,11 @@ interface Seg {
   ay: number
   bx: number
   by: number
+}
+
+interface DPoint {
+  x: number
+  y: number
 }
 
 /** Monster lanes converted to dot space once, so terrain follows them exactly. */
@@ -59,6 +66,9 @@ const LANE_SEGMENTS: Seg[] = PATH_INFO.flatMap((path) => {
 const LANE_HALF = 9.5
 const LANE_HALF_NARROW = 5.2
 const LANE_EDGE_PAD = 2.5
+
+/** Point inside the playfield: used to decide which side of a wall is "up". */
+const FIELD_ANCHOR: DPoint = { x: snap(215), y: snap(470) }
 
 /** Lanes taper where they fan out of the portal so all three stay legible. */
 function laneHalfWidth(y: number): number {
@@ -91,12 +101,150 @@ function pick<T>(list: T[], seed: number): T {
   return list[index < 0 ? index + list.length : index]
 }
 
+const toDots = (points: { x: number; y: number }[]): DPoint[] =>
+  points.map((p) => ({ x: snap(p.x), y: snap(p.y) }))
+
+// ------------------------------------------------------------------ masonry
+
+/** Castle brickwork filling a dot rectangle (clipped by the caller). */
+function brickRows(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  seed: number,
+): void {
+  const BW = 8
+  const BH = 4
+  const firstRow = Math.floor(y0 / BH) - 1
+  const lastRow = Math.ceil(y1 / BH) + 1
+  for (let row = firstRow; row <= lastRow; row++) {
+    const ry = row * BH
+    const shift = row % 2 === 0 ? 0 : -4
+    const firstCell = Math.floor(x0 / BW) - 1
+    const lastCell = Math.ceil(x1 / BW) + 1
+    for (let cell = firstCell; cell <= lastCell; cell++) {
+      const rx = cell * BW + shift
+      const tone = hash01(cell, row, seed)
+      ctx.fillStyle = tone > 0.94 ? STONE_LIGHT : pick(STONE, tone * 3.7)
+      ctx.fillRect(rx, ry, BW, BH)
+      ctx.fillStyle = STONE_DARK
+      ctx.fillRect(rx, ry, BW, 1)
+      ctx.fillRect(rx, ry, 1, BH)
+      if (tone > 0.82) {
+        ctx.fillStyle = '#223052'
+        ctx.fillRect(rx + 2, ry + 2, 4, 1)
+      }
+    }
+  }
+}
+
+/** A filled stone footprint (the bulk of the castle below the ramps). */
+function stoneMass(
+  ctx: CanvasRenderingContext2D,
+  points: { x: number; y: number }[],
+  seed: number,
+): void {
+  const pts = toDots(points)
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(pts[0].x, pts[0].y)
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y)
+  ctx.closePath()
+  ctx.clip()
+  const xs = pts.map((p) => p.x)
+  const ys = pts.map((p) => p.y)
+  brickRows(ctx, Math.min(...xs) - 2, Math.min(...ys) - 2, Math.max(...xs) + 2, Math.max(...ys) + 2, seed)
+  ctx.restore()
+}
+
+/**
+ * A chunky stone wall along a polyline. The band is centred on the line and is
+ * exactly `r` thick on each side, matching the physics capsule of the same
+ * radius. The side facing `FIELD_ANCHOR` gets a bright coping edge.
+ */
+function stoneBand(
+  ctx: CanvasRenderingContext2D,
+  points: { x: number; y: number }[],
+  r: number,
+  seed: number,
+  coping = true,
+): void {
+  const pts = toDots(points)
+  if (pts.length < 2) return
+  const width = Math.max(2, Math.round((r / 2) * 2))
+  const half = Math.max(1, Math.floor(width / 2))
+
+  ctx.fillStyle = IRON
+  for (let i = 1; i < pts.length; i++) {
+    dotLine(ctx, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, width + 2)
+  }
+  ctx.fillStyle = STONE_FACE
+  for (let i = 1; i < pts.length; i++) {
+    dotLine(ctx, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, width)
+  }
+
+  let cell = 0
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]
+    const b = pts[i]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len = Math.hypot(dx, dy)
+    if (len < 0.001) continue
+    const ux = dx / len
+    const uy = dy / len
+    let nx = -uy
+    let ny = ux
+    const mx = (a.x + b.x) / 2
+    const my = (a.y + b.y) / 2
+    if ((FIELD_ANCHOR.x - mx) * nx + (FIELD_ANCHOR.y - my) * ny < 0) {
+      nx = -nx
+      ny = -ny
+    }
+
+    // long blocks with mortar seams every three dots
+    for (let s = 0; s < len; s += 3) {
+      cell += 1
+      ctx.fillStyle = hash01(cell, seed, 9) > 0.55 ? '#3a4c7c' : '#2d3d66'
+      for (let k = 0; k < 3 && s + k < len; k++) {
+        const px = a.x + ux * (s + k)
+        const py = a.y + uy * (s + k)
+        for (let t = -half + 1; t < half; t++) {
+          ctx.fillRect(Math.round(px + nx * t), Math.round(py + ny * t), 1, 1)
+        }
+      }
+      ctx.fillStyle = STONE_DARK
+      const seam = Math.min(len, s + 3)
+      const sx = a.x + ux * seam
+      const sy = a.y + uy * seam
+      for (let t = -half; t <= half; t++) {
+        ctx.fillRect(Math.round(sx + nx * t), Math.round(sy + ny * t), 1, 1)
+      }
+    }
+
+    if (!coping) continue
+    for (let s = 0; s <= len; s += 1) {
+      const px = a.x + ux * s
+      const py = a.y + uy * s
+      ctx.fillStyle = '#7f9bd6'
+      ctx.fillRect(Math.round(px + nx * (half - 0.4)), Math.round(py + ny * (half - 0.4)), 1, 1)
+      ctx.fillStyle = '#5a76b4'
+      ctx.fillRect(Math.round(px + nx * (half - 1.4)), Math.round(py + ny * (half - 1.4)), 1, 1)
+      ctx.fillStyle = '#161f36'
+      ctx.fillRect(Math.round(px - nx * (half + 0.4)), Math.round(py - ny * (half + 0.4)), 1, 1)
+    }
+  }
+}
+
+// -------------------------------------------------------------------- tiles
+
 /** Paints one 16 x 16 dot tile; texture is keyed on absolute dot coords. */
 function paintTile(ctx: CanvasRenderingContext2D, tx: number, ty: number): void {
   const ox = tx * TILE
   const oy = ty * TILE
   if (oy + TILE > DOT_H) return
-  const castle = oy + TILE > CASTLE_TOP
 
   for (let y = 0; y < TILE; y++) {
     for (let x = 0; x < TILE; x++) {
@@ -107,23 +255,6 @@ function paintTile(ctx: CanvasRenderingContext2D, tx: number, ty: number): void 
 
       if (gx < 2 || gx > DOT_W - 3 || gy < 2 || gy > DOT_H - 3) {
         ctx.fillStyle = IRON
-        ctx.fillRect(gx, gy, 1, 1)
-        continue
-      }
-
-      if (castle) {
-        // brick course: 8 x 4 dots, offset every other row
-        const row = Math.floor((gy - CASTLE_TOP) / 4)
-        const shift = row % 2 === 0 ? 0 : 4
-        const bx = (gx + shift) % 8
-        const by = (gy - CASTLE_TOP) % 4
-        if (by === 0 || bx === 0) {
-          ctx.fillStyle = STONE_DARK
-        } else if (noise > 0.93) {
-          ctx.fillStyle = STONE_LIGHT
-        } else {
-          ctx.fillStyle = pick(STONE, hash01(tx, ty, 3))
-        }
         ctx.fillRect(gx, gy, 1, 1)
         continue
       }
@@ -150,7 +281,6 @@ function paintTile(ctx: CanvasRenderingContext2D, tx: number, ty: number): void 
 
   // per-tile decoration: grass tufts, pebbles, the odd flower
   const deco = hash01(tx, ty, 11)
-  if (castle) return
   const cx = ox + 4 + Math.floor(hash01(tx, ty, 13) * 8)
   const cy = oy + 4 + Math.floor(hash01(tx, ty, 17) * 8)
   const near = laneDistance(cx, cy)
@@ -168,97 +298,160 @@ function paintTile(ctx: CanvasRenderingContext2D, tx: number, ty: number): void 
   }
 }
 
-/** Metal rail around the playing field, drawn as chunky dots. */
+// ------------------------------------------------------------- big pieces
+
+/** Wooden floor of the plunger lane (the shooter channel on the right). */
+function paintLaneFloor(ctx: CanvasRenderingContext2D): void {
+  const x0 = snap(LANE.innerX + WALL_R)
+  const x1 = snap(PLAY.right)
+  const y0 = snap(56)
+  const y1 = snap(LANE.floorY)
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(x0, y0, x1 - x0, y1 - y0)
+  ctx.clip()
+  for (let x = x0 - 1; x < x1 + 1; x += 4) {
+    const tone = hash01(x, 3, 13)
+    ctx.fillStyle = tone > 0.62 ? '#3a2417' : '#2f1c11'
+    ctx.fillRect(x, y0, 4, y1 - y0)
+    ctx.fillStyle = '#1a0e07'
+    ctx.fillRect(x, y0, 1, y1 - y0)
+    ctx.fillStyle = '#4e3321'
+    ctx.fillRect(x + 1, y0, 1, y1 - y0)
+  }
+  ctx.fillStyle = 'rgba(10, 6, 4, 0.35)'
+  for (let y = y0 + 5; y < y1; y += 11) ctx.fillRect(x0, y, x1 - x0, 1)
+  ctx.fillStyle = 'rgba(255, 200, 150, 0.05)'
+  for (let y = y0 + 9; y < y1; y += 11) ctx.fillRect(x0, y, x1 - x0, 1)
+  ctx.restore()
+}
+
+/** The masonry bulk: below both ramps, and the corner above the lane arch. */
+function paintStoneMasses(ctx: CanvasRenderingContext2D): void {
+  // lower-left: everything under the left ramp
+  stoneMass(
+    ctx,
+    [
+      { x: PLAY.left, y: 592 },
+      { x: 180, y: 736 },
+      { x: 180, y: 800 },
+      { x: 0, y: 800 },
+      { x: 0, y: 592 },
+    ],
+    21,
+  )
+  // lower-right: under the right ramp and under the plunger lane
+  stoneMass(
+    ctx,
+    [
+      { x: LANE.innerX, y: LANE.baseY },
+      { x: 270, y: 736 },
+      { x: 270, y: 800 },
+      { x: PLAY.right, y: 800 },
+      { x: PLAY.right, y: LANE.baseY },
+    ],
+    22,
+  )
+  // top-right corner above the lane arch
+  stoneMass(ctx, [...ARCH, { x: PLAY.right, y: PLAY.top }].reverse(), 23)
+}
+
+/** Paints the ramps, the lane walls and the arch from the physics list. */
+function paintWalls(ctx: CanvasRenderingContext2D): void {
+  // outer table walls: the ball is clamped to PLAY, so the stone sits outside
+  stoneBand(ctx, [{ x: PLAY.left - WALL_R, y: 18 }, { x: PLAY.left - WALL_R, y: 592 }], WALL_R, 31)
+  stoneBand(ctx, [{ x: 14, y: PLAY.top - WALL_R }, { x: ARCH[0].x, y: PLAY.top - WALL_R }], WALL_R, 32)
+  stoneBand(
+    ctx,
+    [{ x: PLAY.right + WALL_R, y: PLAY.top }, { x: PLAY.right + WALL_R, y: 800 }],
+    WALL_R,
+    33,
+  )
+
+  let seed = 41
+  for (const wall of WALLS) {
+    stoneBand(ctx, [{ x: wall.ax, y: wall.ay }, { x: wall.bx, y: wall.by }], wall.r, seed++)
+  }
+
+  // the one-way flap across the lane mouth: hinge at the bottom, plank leaning
+  // up-left, so the exit reads as a gate rather than a bare hole
+  const gx = snap(LANE_GATE.ax)
+  const gy0 = snap(LANE_GATE.by)
+  const gy1 = snap(LANE_GATE.ay)
+  ctx.fillStyle = IRON
+  fillDots(ctx, gx - 1, gy0 - 1, 5, gy1 - gy0 + 2)
+  ctx.fillStyle = '#4a2f1b'
+  dotLine(ctx, gx, gy1 - 2, gx + 1, gy0 + 1, 2)
+  ctx.fillStyle = '#8a5c33'
+  dotLine(ctx, gx + 1, gy1 - 3, gx + 2, gy0 + 2, 1)
+  ctx.fillStyle = '#c78a4a'
+  for (let y = gy1 - 4; y > gy0 + 2; y -= 4) fillDots(ctx, gx + 1, y, 1, 2)
+  // hinge block
+  ctx.fillStyle = '#1b2740'
+  fillDots(ctx, gx - 1, gy1 - 1, 5, 3)
+  ctx.fillStyle = '#8fa6d8'
+  fillDots(ctx, gx + 1, gy1 - 1, 1, 1)
+  // chevrons on the lane floor just under the mouth: the lane only fires outward
+  ctx.fillStyle = '#e0a63c'
+  const arrowY = snap(86)
+  for (const offset of [0, 5]) {
+    const cx = snap(LANE.innerX + WALL_R) + 4 + offset
+    ctx.fillRect(cx, arrowY - 3, 1, 7)
+    ctx.fillRect(cx - 1, arrowY - 2, 1, 5)
+    ctx.fillRect(cx - 2, arrowY - 1, 1, 3)
+    ctx.fillRect(cx - 3, arrowY, 1, 1)
+  }
+}
+
+/** Stone jambs of the gate and the dark cavity the ball drains into. */
+function paintGate(ctx: CanvasRenderingContext2D): void {
+  const { left, right, top, bottom } = GATE_DOTS
+
+  ctx.fillStyle = '#080c15'
+  ctx.fillRect(left, top, right - left, bottom - top)
+
+  for (const [x0, x1] of [
+    [left - 6, left],
+    [right, right + 6],
+  ]) {
+    ctx.fillStyle = STONE_DARK
+    ctx.fillRect(x0, top - 3, x1 - x0, bottom - top + 3)
+    ctx.fillStyle = STONE_FACE
+    ctx.fillRect(x0 + 1, top - 2, x1 - x0 - 2, bottom - top + 2)
+    ctx.fillStyle = '#6a86c0'
+    ctx.fillRect(x0 + 1, top - 2, x1 - x0 - 2, 1)
+    ctx.fillStyle = STONE_DARK
+    for (let y = top + 2; y < bottom; y += 4) ctx.fillRect(x0 + 1, y, x1 - x0 - 2, 1)
+  }
+
+  // keystone over the arch of the gate
+  ctx.fillStyle = STONE_DARK
+  fillDots(ctx, GATE_DOTS.cx - 3, top - 4, 7, 4)
+  ctx.fillStyle = '#7f9bd6'
+  fillDots(ctx, GATE_DOTS.cx - 2, top - 3, 5, 1)
+}
+
+/** Outer iron frame of the table. */
 function paintFrame(ctx: CanvasRenderingContext2D): void {
-  const left = snap(PLAY.left) - 2
-  const right = snap(PLAY.right) + 2
-  const top = snap(PLAY.top) - 2
   ctx.fillStyle = '#080d18'
   ctx.fillRect(0, 0, DOT_W, 2)
   ctx.fillRect(0, DOT_H - 2, DOT_W, 2)
   ctx.fillRect(0, 0, 2, DOT_H)
   ctx.fillRect(DOT_W - 2, 0, 2, DOT_H)
 
-  ctx.fillStyle = '#2c3c5e'
-  ctx.fillRect(left, top, right - left, 1)
-  ctx.fillRect(left, top, 1, DOT_H - top - 1)
-  ctx.fillRect(right, top, 1, DOT_H - top - 1)
+  ctx.fillStyle = '#1b2740'
+  ctx.fillRect(2, 2, DOT_W - 4, 1)
+  ctx.fillRect(2, DOT_H - 3, DOT_W - 4, 1)
+  ctx.fillRect(2, 2, 1, DOT_H - 4)
+  ctx.fillRect(DOT_W - 3, 2, 1, DOT_H - 4)
 
   ctx.fillStyle = '#5c86c4'
-  ctx.fillRect(left + 1, top + 1, right - left - 2, 1)
-
-  // rivets
-  ctx.fillStyle = '#7fa6dd'
-  for (let y = top + 6; y < DOT_H - 6; y += 12) {
-    ctx.fillRect(left - 1, y, 1, 1)
-    ctx.fillRect(right + 1, y, 1, 1)
+  for (let y = 8; y < DOT_H - 6; y += 12) {
+    ctx.fillRect(1, y, 1, 1)
+    ctx.fillRect(DOT_W - 2, y, 1, 1)
   }
-  for (let x = left + 6; x < right - 4; x += 12) {
-    ctx.fillRect(x, top - 1, 1, 1)
-  }
-}
-
-/** The castle at the bottom: wall course, battlements, arch and gate posts. */
-function paintCastle(ctx: CanvasRenderingContext2D): void {
-  // mortar line where the grass meets the wall
-  ctx.fillStyle = '#0b1322'
-  ctx.fillRect(0, CASTLE_TOP - 2, DOT_W, 2)
-
-  // merlons along the top of the wall
-  ctx.fillStyle = STONE_DARK
-  for (let x = 4; x < DOT_W - 4; x += 12) {
-    ctx.fillRect(x, CASTLE_TOP - 6, 7, 5)
-    ctx.fillStyle = STONE_LIGHT
-    ctx.fillRect(x, CASTLE_TOP - 6, 7, 1)
-    ctx.fillStyle = STONE_DARK
-  }
-
-  // gate arch: two posts and a stepped arch
-  const { left, right, top, bottom, cx } = GATE_DOTS
-  ctx.fillStyle = STONE_DARK
-  ctx.fillRect(left - 4, top - 2, right - left + 8, bottom - top + 2)
-  ctx.fillStyle = '#38496f'
-  ctx.fillRect(left - 3, top, right - left + 6, bottom - top)
-  ctx.fillStyle = STONE_LIGHT
-  ctx.fillRect(left - 3, top, right - left + 6, 1)
-  ctx.fillRect(left - 3, top, 1, bottom - top)
-
-  // arch stones stepping up to the keystone
-  ctx.fillStyle = STONE_DARK
-  for (let i = 0; i < 5; i++) {
-    const inset = 5 - i
-    ctx.fillRect(left + inset, top + i, right - left - inset * 2, 1)
-  }
-  ctx.fillStyle = '#8fa6d8'
-  fillDots(ctx, cx - 1, top + 5, 2, 2)
-  ctx.fillStyle = STONE_DARK
-  ctx.fillRect(left, top + 6, 2, bottom - top - 6)
-  ctx.fillRect(right - 2, top + 6, 2, bottom - top - 6)
-
-  // wall walkway shadow under the merlons
-  ctx.fillStyle = 'rgba(4, 8, 18, 0.55)'
-  ctx.fillRect(0, CASTLE_TOP, DOT_W, 2)
-}
-
-/** Angled guide rails that funnel the ball to the flippers. */
-function paintGuides(ctx: CanvasRenderingContext2D): void {
-  for (const guide of GUIDES) {
-    const ax = snap(guide.ax)
-    const ay = snap(guide.ay)
-    const bx = snap(guide.bx)
-    const by = snap(guide.by)
-    ctx.fillStyle = '#0c1626'
-    for (let t = 0; t <= 1; t += 0.01) {
-      ctx.fillRect(Math.round(ax + (bx - ax) * t), Math.round(ay + (by - ay) * t) - 1, 1, 4)
-    }
-    ctx.fillStyle = '#3f7fae'
-    for (let t = 0; t <= 1; t += 0.02) {
-      ctx.fillRect(Math.round(ax + (bx - ax) * t), Math.round(ay + (by - ay) * t), 1, 1)
-    }
-    ctx.fillStyle = '#8fd8f6'
-    ctx.fillRect(bx, by - 2, 2, 2)
-    ctx.fillRect(ax, ay - 2, 2, 2)
-  }
+  for (let x = 8; x < DOT_W - 6; x += 12) ctx.fillRect(x, 1, 1, 1)
 }
 
 /** Paints the entire static board into a dot-sized context. */
@@ -268,8 +461,10 @@ export function paintBoard(ctx: CanvasRenderingContext2D): void {
   for (let ty = 0; ty < rows; ty++) {
     for (let tx = 0; tx < cols; tx++) paintTile(ctx, tx, ty)
   }
-  paintGuides(ctx)
-  paintCastle(ctx)
+  paintLaneFloor(ctx)
+  paintStoneMasses(ctx)
+  paintWalls(ctx)
+  paintGate(ctx)
   paintFrame(ctx)
 }
 
