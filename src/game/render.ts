@@ -26,6 +26,7 @@ import type { Flipper } from './flipper'
 import { WAVE_CLEAR_DELAY, type Game } from './game'
 import type { Machine } from './machines'
 import { WIZARD_CAST_ANIM, WIZARD_AURA_RADIUS } from './monster'
+import type { GameSettings } from './settings'
 import type { World } from './world'
 import { blend } from './color'
 import {
@@ -67,6 +68,8 @@ export class Renderer {
   private pctx: CanvasRenderingContext2D
   private bg: HTMLCanvasElement | null = null
   private art: SpriteLibrary
+  /** Settings screen: shake and floating numbers can be switched off. */
+  private fx = { shake: true, popups: true }
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -108,6 +111,17 @@ export class Renderer {
     this.buildBackground()
   }
 
+  /**
+   * Cosmetic options from the settings screen. Turning shake or popups off is
+   * purely visual: the simulation keeps producing the same effects, the
+   * renderer just stops drawing them, so switching back on mid-run shows the
+   * table exactly as it would have been.
+   */
+  applySettings(settings: Pick<GameSettings, 'shake' | 'popups'>): void {
+    this.fx.shake = settings.shake
+    this.fx.popups = settings.popups
+  }
+
   private buildBackground(): void {
     const c = document.createElement('canvas')
     c.width = DOT_W
@@ -130,7 +144,7 @@ export class Renderer {
     p.clearRect(0, 0, DOT_W, DOT_H)
 
     const world = game.world
-    const shake = this.shakeOffset(world.shake, now)
+    const shake = this.fx.shake ? this.shakeOffset(world.shake, now) : { x: 0, y: 0 }
 
     p.save()
     p.translate(shake.x, shake.y)
@@ -149,7 +163,7 @@ export class Renderer {
     this.drawShockwaves(p, world)
     this.drawArcs(p, world)
     this.drawParticles(p, world)
-    this.drawPopups(p, world)
+    if (this.fx.popups) this.drawPopups(p, world)
     p.restore()
 
     // The victory beat's banner sits above the shake so it stays readable while
