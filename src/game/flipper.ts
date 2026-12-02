@@ -11,6 +11,15 @@ export interface FlipperConfig {
 export const FLIPPER_MAX_OMEGA = 22
 
 /**
+ * Extra reach (px) the flipper's collision capsule gains while it is swinging
+ * upward. A stroke that only grazes the rubber with the very edge of the ball
+ * still catches, so a well-timed press stops feeling like it slipped past.
+ * The ball is pushed out of that sliver by at most this much, far less than a
+ * dot on screen, so the resting contact is unchanged.
+ */
+export const FLIPPER_SWING_REACH = 1.75
+
+/**
  * Flipper swing power: `BASE` is the part of the hit that goes into the ball
  * whatever the position, `POWER` is added at full angular speed at the tip.
  * Both are upward speeds in px/s along the contact normal.
@@ -61,6 +70,15 @@ export function flipperSweetSpot(u: number): number {
 export function flipperKickSpeed(u: number, swing: number): number {
   const w = swing < 0 ? 0 : swing > 1 ? 1 : swing
   return flipperSweetSpot(u) * (FLIPPER_KICK_BASE + FLIPPER_KICK_POWER * w)
+}
+
+/**
+ * Radius (px) of the flipper capsule the ball collides with. While the flipper
+ * is on its way up the capsule is a touch wider than the rubber, so a stroke
+ * that only grazes it is still a hit.
+ */
+export function flipperCollisionRadius(radius: number, swinging: boolean): number {
+  return radius + (swinging ? FLIPPER_SWING_REACH : 0)
 }
 
 /**

@@ -29,7 +29,7 @@ import {
   WALLS,
   W,
 } from './constants'
-import { FLIPPER_MAX_OMEGA, Flipper, flipperKickSpeed } from './flipper'
+import { FLIPPER_MAX_OMEGA, Flipper, flipperCollisionRadius, flipperKickSpeed } from './flipper'
 import { clamp, circleCircle, circleSegment } from './geometry'
 import { createMachine, type Machine, type MachineType } from './machines'
 import {
@@ -641,6 +641,16 @@ export class World {
   private collideFlippers(ball: Ball): void {
     this.flippers.forEach((flipper, index) => {
       const tip = flipper.tip
+      const omega = flipper.angularVelocity
+      // The two flippers swing in opposite rotational directions; a swing only
+      // counts when it drives upward into the ball.
+      const swingDir = Math.sign(flipper.config.activeAngle - flipper.config.restAngle) || -1
+      const swinging = flipper.active && omega * swingDir > 3
+
+      // While the flipper is on its way up, its capsule reaches a little
+      // further than the art: a stroke that would only graze the rubber still
+      // makes contact, so timed presses stop feeling like near misses.
+      const reach = flipperCollisionRadius(flipper.radius, swinging)
       const hit = circleSegment(
         ball.x,
         ball.y,
@@ -649,7 +659,7 @@ export class World {
         flipper.pivot.y,
         tip.x,
         tip.y,
-        flipper.radius,
+        reach,
       )
       if (!hit) return
 
@@ -660,11 +670,6 @@ export class World {
       // pivot, 1 at the tip. This drives how much power the swing delivers.
       const distFromPivot = Math.hypot(hit.px - flipper.pivot.x, hit.py - flipper.pivot.y)
       const u = clamp(distFromPivot / Math.max(1, flipper.length), 0, 1)
-      const omega = flipper.angularVelocity
-      // The two flippers swing in opposite rotational directions; a swing only
-      // counts when it drives upward into the ball.
-      const swingDir = Math.sign(flipper.config.activeAngle - flipper.config.restAngle) || -1
-      const swinging = flipper.active && omega * swingDir > 3
 
       // The flipper is a solid body, so the ball's own approach bounces off it
       // — softly when the flipper is resting, so the ball settles onto it and

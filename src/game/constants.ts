@@ -162,16 +162,16 @@ export const PLUNGER_RECOIL = 0.2
 
 export const FLIPPER_LEFT = {
   pivot: { x: 140, y: 700 },
-  length: 74,
-  thickness: 13,
+  length: 77,
+  thickness: 15,
   restAngle: 0.56,
   activeAngle: -0.62,
 }
 
 export const FLIPPER_RIGHT = {
   pivot: { x: 310, y: 700 },
-  length: 74,
-  thickness: 13,
+  length: 77,
+  thickness: 15,
   restAngle: Math.PI - 0.56,
   activeAngle: Math.PI + 0.62,
 }

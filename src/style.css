@@ -225,9 +225,10 @@ canvas#game {
 }
 
 .hud-sub {
-  top: calc(var(--u) * 58);
+  top: calc(var(--u) * 57);
   left: calc(var(--u) * 12);
-  right: calc(var(--u) * 12);
+  /* stops short of the top tool rail on the right */
+  right: calc(var(--u) * 180);
   gap: calc(var(--u) * 10);
   font-size: calc(var(--u) * 10);
   align-items: center;
@@ -251,7 +252,7 @@ canvas#game {
 }
 
 .balls {
-  margin-left: auto;
+  margin-left: calc(var(--u) * 2);
   color: var(--cyan);
   letter-spacing: calc(var(--u) * 2);
   font-size: calc(var(--u) * 11);
@@ -259,7 +260,7 @@ canvas#game {
 
 .synergy {
   position: absolute;
-  top: calc(var(--u) * 80);
+  top: calc(var(--u) * 88);
   left: calc(var(--u) * 10);
   right: calc(var(--u) * 10);
   display: flex;
@@ -279,22 +280,30 @@ canvas#game {
   box-shadow: inset 0 0 0 calc(var(--u) * 1) #4a3a8f;
 }
 
-.hud-btns {
+/* Top tool rail: mute / pause / nudge tucked under the KILL chip, stopping
+   short of the plunger lane (x = 394) so the launch shot stays visible. */
+.hud-tools {
   position: absolute;
-  left: calc(var(--u) * 10);
-  bottom: calc(var(--u) * 60);
+  top: calc(var(--u) * 55);
+  right: calc(var(--u) * 56);
   display: flex;
+  align-items: center;
   gap: calc(var(--u) * 4);
+  /* the rail itself swallows taps, so a miss between buttons never reaches
+     the canvas and flips a flipper */
+  pointer-events: auto;
 }
 
 .icon-btn {
   pointer-events: auto;
+  flex: none;
   width: calc(var(--u) * 28);
   height: calc(var(--u) * 28);
   display: grid;
   place-items: center;
   font-family: var(--pixel);
-  font-size: calc(var(--u) * 11);
+  font-size: calc(var(--u) * 13);
+  line-height: 1;
   color: #dfeaff;
   background: var(--panel-2);
   border: calc(var(--u) * 2) solid var(--bezel);
@@ -302,6 +311,20 @@ canvas#game {
     inset 0 0 0 calc(var(--u) * 1) var(--line),
     calc(var(--u) * 2) calc(var(--u) * 2) 0 0 rgba(3, 6, 14, 0.85);
   cursor: pointer;
+}
+
+.icon-glyph {
+  display: block;
+  line-height: 1;
+}
+
+.icon-btn.is-off {
+  color: #6f82a0;
+}
+
+.icon-btn.is-off .icon-glyph {
+  text-decoration: line-through;
+  text-decoration-thickness: calc(var(--u) * 2);
 }
 
 .icon-btn:active {
@@ -313,28 +336,28 @@ canvas#game {
 
 .nudge {
   pointer-events: auto;
-  position: absolute;
-  right: calc(var(--u) * 10);
-  bottom: calc(var(--u) * 54);
+  flex: none;
   width: calc(var(--u) * 58);
-  padding: calc(var(--u) * 6) 0 calc(var(--u) * 5);
+  height: calc(var(--u) * 28);
+  padding: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: calc(var(--u) * 2);
+  justify-content: center;
+  gap: calc(var(--u) * 1);
   font-family: var(--pixel);
   color: #3a2300;
   background: linear-gradient(180deg, #ffe9a8 0 45%, #ffc94a 45% 100%);
   border: calc(var(--u) * 2) solid var(--bezel);
   box-shadow:
     inset 0 0 0 calc(var(--u) * 1) #fff3c8,
-    calc(var(--u) * 3) calc(var(--u) * 3) 0 0 rgba(3, 6, 14, 0.85);
+    calc(var(--u) * 2) calc(var(--u) * 2) 0 0 rgba(3, 6, 14, 0.85);
   cursor: pointer;
   touch-action: none;
 }
 
 .nudge:active {
-  transform: translate(calc(var(--u) * 2), calc(var(--u) * 2));
+  transform: translate(calc(var(--u) * 1), calc(var(--u) * 1));
   box-shadow:
     inset 0 0 0 calc(var(--u) * 1) #fff3c8,
     calc(var(--u) * 1) calc(var(--u) * 1) 0 0 rgba(3, 6, 14, 0.85);
@@ -345,16 +368,19 @@ canvas#game {
   background: linear-gradient(180deg, #2a3550 0 45%, #1d2740 45% 100%);
   box-shadow:
     inset 0 0 0 calc(var(--u) * 1) #3a4a6b,
-    calc(var(--u) * 3) calc(var(--u) * 3) 0 0 rgba(3, 6, 14, 0.85);
+    calc(var(--u) * 2) calc(var(--u) * 2) 0 0 rgba(3, 6, 14, 0.85);
 }
 
 .nudge-k {
-  font-size: calc(var(--u) * 10);
-  letter-spacing: calc(var(--u) * 1);
+  font-size: calc(var(--u) * 8);
+  line-height: 1;
+  letter-spacing: calc(var(--u) * 0.6);
 }
 
 .nudge-s {
-  font-size: calc(var(--u) * 7);
+  font-size: calc(var(--u) * 6.5);
+  line-height: 1;
+  letter-spacing: calc(var(--u) * 0.4);
 }
 
 .toast {

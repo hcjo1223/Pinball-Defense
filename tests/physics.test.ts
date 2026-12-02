@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DRAIN_PENALTY,
+  FLIPPER_LEFT,
   GATE_MAX_HP,
   GRAVITY,
   H,
@@ -158,6 +159,55 @@ describe('flipper collision', () => {
     const events = world.drainEvents()
     expect(events.some((e) => e.type === 'flipper' && e.value === 1)).toBe(true)
     expect(world.flippers[1].active).toBe(true)
+  })
+})
+
+describe('flipper hitbox', () => {
+  it('uses the thicker rubber and the longer paddle', () => {
+    const { world } = makeWorld()
+    for (const flipper of world.flippers) {
+      expect(flipper.radius).toBeCloseTo(FLIPPER_LEFT.thickness / 2)
+      expect(flipper.length).toBeCloseTo(FLIPPER_LEFT.length)
+      expect(flipper.config.thickness).toBe(15)
+    }
+  })
+
+  /**
+   * Ball parked straight out from the tip along the arm, `gap` beyond the
+   * rubber. The arm is left one frame short of its raised angle.
+   */
+  function grazeAtTip(press: boolean, steps = 4): number {
+    const { world, ball } = makeWorld()
+    const flipper = world.flippers[0]
+    const raised = flipper.config.activeAngle
+    const dirX = Math.cos(raised)
+    const dirY = Math.sin(raised)
+    const gap = flipper.radius + ball.r + 0.8
+    ball.x = flipper.pivot.x + dirX * (flipper.length + gap)
+    ball.y = flipper.pivot.y + dirY * (flipper.length + gap)
+    ball.vx = 0
+    ball.vy = 0
+
+    flipper.angle = raised + 0.06
+    flipper.active = press
+
+    let highest = 0
+    for (let i = 0; i < steps; i++) {
+      world.step(STEP)
+      highest = Math.min(highest, ball.vy)
+    }
+    return highest
+  }
+
+  it('catches a graze at the tip while the flipper is swinging', () => {
+    // The ball sits 0.8 px beyond the rubber: only the swing's padded capsule
+    // reaches it, and that is exactly the near miss the player feels.
+    expect(grazeAtTip(true)).toBeLessThan(-200)
+  })
+
+  it('does not reach the same graze without a swing', () => {
+    // Same spot, flipper on its way back down: no pad, no kick, gravity only.
+    expect(grazeAtTip(false)).toBeGreaterThan(-50)
   })
 })
 

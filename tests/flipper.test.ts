@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FLIPPER_LEFT, FLIPPER_RIGHT } from '../src/game/constants'
-import { Flipper } from '../src/game/flipper'
+import { Flipper, FLIPPER_SWING_REACH, flipperCollisionRadius } from '../src/game/flipper'
 
 function makeLeft(): Flipper {
   return new Flipper({
@@ -74,5 +74,16 @@ describe('Flipper', () => {
     const before = flipper.length
     flipper.lengthScale = 1.2
     expect(flipper.length).toBeCloseTo(before * 1.2)
+  })
+
+  it('keeps the raised swing reach a touch wider than the resting rubber', () => {
+    const flipper = makeLeft()
+    const resting = flipperCollisionRadius(flipper.radius, false)
+    const swinging = flipperCollisionRadius(flipper.radius, true)
+    expect(resting).toBeCloseTo(FLIPPER_LEFT.thickness / 2)
+    expect(swinging - resting).toBeCloseTo(FLIPPER_SWING_REACH)
+    // generous enough to forgive a graze, small enough to stay a pixel of slack
+    expect(FLIPPER_SWING_REACH).toBeGreaterThanOrEqual(1.5)
+    expect(FLIPPER_SWING_REACH).toBeLessThanOrEqual(2)
   })
 })
