@@ -83,6 +83,19 @@ describe('Renderer', () => {
     expect(() => drawOnce(game, 3000)).not.toThrow()
   })
 
+  it('draws the boss-clear banner with the gate repair line', () => {
+    const game = new Game(5)
+    game.start()
+    game.wave = 5
+    game.world.wave = 5
+    game.world.gate.hp = 50
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.update(1 / 60)
+    expect(game.bossClearRepair).toBeGreaterThan(0)
+    expect(() => drawOnce(game, 3000)).not.toThrow()
+  })
+
   it('draws while the flippers are mid-flip', () => {
     const game = new Game(3)
     game.start()

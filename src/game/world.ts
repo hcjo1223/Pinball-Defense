@@ -4,6 +4,7 @@ import {
   BALL_BASE_R,
   BUMPER_KICK,
   DRAIN_PENALTY,
+  DRAIN_PENALTY_MULTIBALL,
   FLIPPER_LEFT,
   FLIPPER_REST_BOUNCE,
   FLIPPER_RIGHT,
@@ -71,6 +72,7 @@ export type GameEventType =
   | 'drain'
   | 'nudge'
   | 'boss'
+  | 'bossRepair'
   | 'waveStart'
   | 'waveClear'
   | 'upgrade'
@@ -193,7 +195,12 @@ export class World {
   private respawnTimer = 0
   /** Permanent balls still waiting on the spring (multiball top-up). */
   private respawnQueue = 0
-  private drainHandled = false
+  /**
+   * Permanent balls (ttl === 0) that left the field since the last step. The
+   * drain cost is settled once per step, so a multiball wiped in one frame is
+   * charged like a single wipe instead of a penalty per ball.
+   */
+  private drainedPermanent = 0
 
   constructor(rng: RNG = new RNG(1)) {
     this.rng = rng
@@ -568,28 +575,40 @@ export class World {
     if (drained) {
       this.burst(ball.x, ball.y, '#5ee7ff', 8, 120)
       this.events.push({ type: 'ballLost', x: ball.x, y: ball.y })
+      // Temporary split balls cost nothing; a permanent ball's drain is settled
+      // in updateRespawn once the whole step's losses are known.
+      if (ball.ttl === 0) this.drainedPermanent += 1
     }
   }
 
-  private updateRespawn(dt: number): void {
-    // Nothing left at all: pay the gate penalty once, then rebuild the full
-    // multiball set on the spring.
-    if (this.balls.length === 0) {
-      if (!this.drainHandled) {
-        this.drainHandled = true
-        this.gate.hp = Math.max(0, this.gate.hp - DRAIN_PENALTY)
-        this.gate.flash = Math.max(this.gate.flash, 0.5)
-        this.combo = 0
-        this.comboTimer = 0
-        this.shake = Math.max(this.shake, 4)
-        this.events.push({ type: 'drain', value: DRAIN_PENALTY })
-        if (this.gate.hp <= 0) this.events.push({ type: 'gateDown' })
-        this.respawnQueue = this.mods.maxBalls
-        this.respawnTimer = RESPAWN_DELAY
-      }
-    } else {
-      this.drainHandled = false
+  /**
+   * Charges the gate for the permanent balls lost this step. One ball lost out
+   * of a multiball costs DRAIN_PENALTY_MULTIBALL; losing the last permanent
+   * ball costs the full DRAIN_PENALTY once, however many balls went down with
+   * it. Temporary balls never charge the gate.
+   */
+  private settleDrains(): void {
+    if (this.drainedPermanent === 0) return
+    const remaining = this.balls.filter((ball) => ball.alive && ball.ttl === 0).length
+    const wiped = remaining === 0
+    const penalty = wiped ? DRAIN_PENALTY : this.drainedPermanent * DRAIN_PENALTY_MULTIBALL
+    this.drainedPermanent = 0
+
+    this.gate.hp = Math.max(0, this.gate.hp - penalty)
+    this.gate.flash = Math.max(this.gate.flash, wiped ? 0.5 : 0.3)
+    this.shake = Math.max(this.shake, wiped ? 4 : 2)
+    this.events.push({ type: 'drain', value: penalty })
+    if (wiped) {
+      this.combo = 0
+      this.comboTimer = 0
+      // A fresh set waits longer than a single multiball top-up.
+      this.respawnTimer = RESPAWN_DELAY
     }
+    if (this.gate.hp <= 0) this.events.push({ type: 'gateDown' })
+  }
+
+  private updateRespawn(dt: number): void {
+    this.settleDrains()
 
     // Multiball keeps its count: a permanent ball that drains is replaced once
     // the spring is free, so the player never drops back to a single ball.

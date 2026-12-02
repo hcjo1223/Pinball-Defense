@@ -66,22 +66,22 @@ const MACHINE_UPGRADE_CARDS: UpgradeCard[] = [
   machineUpgradeCard(
     'bumper',
     'Lv.2 충격파 범위 +25%·피해 1.5배. Lv.3 피해 2.2배에 2연타 충격파.',
-    7,
+    10,
   ),
   machineUpgradeCard(
     'coil',
     'Lv.2 번개가 4체로 늘고 피해 증가. Lv.3 7체, 맞은 적 0.25초 기절.',
-    6,
+    9,
   ),
   machineUpgradeCard(
     'furnace',
     'Lv.2 화염 9초 + 3초마다 화염 파동. Lv.3 12초 + 2초마다 전방위 화염 폭풍.',
-    6,
+    9,
   ),
   machineUpgradeCard(
     'accelerator',
     'Lv.2 가속 +45%와 3초 관통 충격파. Lv.3 가속 +70%, 관통 넉백 강화.',
-    6,
+    9,
   ),
 ]
 
@@ -197,6 +197,9 @@ export const UPGRADES: UpgradeCard[] = [
     icon: '🛡️',
     weight: 13,
     maxStacks: 99,
+    // A full gate needs no repair, so the card stays out of the draft instead of
+    // taking one of the three slots while nothing can be repaired.
+    available: (world) => world.gate.hp <= world.gate.maxHp - 15,
     apply: (world) => {
       world.repairGate(30)
     },
@@ -206,7 +209,7 @@ export const UPGRADES: UpgradeCard[] = [
     title: '범퍼 설치',
     desc: '빈 슬롯에 범퍼를 세운다. 부딪힐 때마다 주변을 충격파로 밀어낸다.',
     icon: '🟠',
-    weight: 8,
+    weight: 10,
     maxStacks: 4,
     available: (world) => world.freeSlotCount > 0,
     apply: (world) => {
@@ -218,7 +221,7 @@ export const UPGRADES: UpgradeCard[] = [
     title: '번개 코일 설치',
     desc: '빈 슬롯에 코일을 세운다. 공이 닿으면 근처 2마리를 감전시킨다.',
     icon: '🔌',
-    weight: 7,
+    weight: 9,
     maxStacks: 2,
     available: (world) => world.freeSlotCount > 0,
     apply: (world) => {
@@ -230,7 +233,7 @@ export const UPGRADES: UpgradeCard[] = [
     title: '화염 화로 설치',
     desc: '빈 슬롯에 화로를 세운다. 지나가는 공에 화염을 붙이고 범위 내 몬스터를 태운다.',
     icon: '🕯️',
-    weight: 7,
+    weight: 9,
     maxStacks: 2,
     available: (world) => world.freeSlotCount > 0,
     apply: (world) => {
@@ -242,7 +245,7 @@ export const UPGRADES: UpgradeCard[] = [
     title: '가속 게이트 설치',
     desc: '빈 슬롯에 가속 게이트를 세운다. 통과한 공의 속도와 피해가 올라간다.',
     icon: '⏩',
-    weight: 7,
+    weight: 9,
     maxStacks: 2,
     available: (world) => world.freeSlotCount > 0,
     apply: (world) => {

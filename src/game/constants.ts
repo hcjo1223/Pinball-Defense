@@ -10,8 +10,12 @@ export const PLAY = { left: 20, right: 430, top: 34 }
 export const GRAVITY = 1500
 export const MAX_BALL_SPEED = 1270
 export const BALL_BASE_R = 8.5
-/** Slightly raised to offset the slower table the softer walls leave behind. */
-export const BALL_BASE_DAMAGE = 12
+/**
+ * Slightly raised to offset the slower table the softer walls leave behind, and
+ * raised again (12 -> 15) in the balance pack: one clean flipper shot should
+ * take out an early goblin without a second pass.
+ */
+export const BALL_BASE_DAMAGE = 15
 
 /**
  * Restitution of the board's static surfaces. Kept deliberately low: the ball
@@ -43,7 +47,15 @@ export const FLIPPER_SWING_BOUNCE = 0.28
 /** Castle gate sits at the bottom centre; monsters walk down into it. */
 export const GATE = { cx: 225, top: 736, bottom: 800, halfW: 45 }
 export const GATE_MAX_HP = 100
+/** Gate damage when the last permanent ball drains. */
 export const DRAIN_PENALTY = 2
+/**
+ * Gate damage for a permanent ball lost while another permanent ball is still
+ * on the field. Losing one ball of a multiball hurts, but not like a wipe.
+ */
+export const DRAIN_PENALTY_MULTIBALL = 1
+/** Gate HP restored automatically when a boss wave is cleared. */
+export const BOSS_CLEAR_REPAIR = 15
 export const RESPAWN_DELAY = 1.15
 /** Gap between the shots that top a multiball back up to its full count. */
 export const MULTIBALL_RESPAWN_DELAY = 0.7

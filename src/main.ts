@@ -209,6 +209,9 @@ function handleEvents(events: GameEvent[]): void {
       case 'waveClear':
         ui.toast(`웨이브 ${event.value} 클리어!`, 1200)
         break
+      case 'bossRepair':
+        ui.toast(`보스 격파! 성문 +${event.value} 회복`, 1400)
+        break
       case 'waveStart':
         if ((event.value ?? 0) > 1) ui.toast(`웨이브 ${event.value}`, 900)
         break

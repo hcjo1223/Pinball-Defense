@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { createBall } from '../src/game/ball'
 import {
+  BALL_BASE_DAMAGE,
   BALL_BASE_R,
   DRAIN_PENALTY,
+  DRAIN_PENALTY_MULTIBALL,
   GATE,
   H,
   LANE,
@@ -249,12 +251,13 @@ describe('multiball count', () => {
     world.balls[0].y = H + 80
     run(world, 0.05)
     expect(permanent(world)).toBe(1)
-    // Losing one ball of a multiball is not a drain: the gate is untouched.
-    expect(world.gate.hp).toBe(gateBefore)
+    // One ball lost out of a multiball costs the reduced penalty, not a wipe.
+    expect(world.gate.hp).toBe(gateBefore - DRAIN_PENALTY_MULTIBALL)
+    expect(DRAIN_PENALTY_MULTIBALL).toBeLessThan(DRAIN_PENALTY)
 
     run(world, MULTIBALL_RESPAWN_DELAY + 0.2)
     expect(permanent(world)).toBe(2)
-    expect(world.gate.hp).toBe(gateBefore)
+    expect(world.gate.hp).toBe(gateBefore - DRAIN_PENALTY_MULTIBALL)
   })
 
   it('rebuilds the whole set after every ball drains, charging the gate once', () => {
@@ -286,6 +289,86 @@ describe('multiball count', () => {
     expect(permanent(world)).toBe(2)
     // The expired temp ball did not trigger an extra respawn.
     expect(world.balls.length).toBe(2)
+  })
+})
+
+describe('drain penalty with multiball', () => {
+  const permanent = (world: World) => world.balls.filter((b) => b.ttl === 0).length
+
+  function twoBalls(seed = 9) {
+    const { world } = worldWithBall(seed)
+    world.mods.maxBalls = 2
+    world.addBall()
+    return world
+  }
+
+  it('charges the reduced penalty when a ball drains but another stays', () => {
+    const world = twoBalls()
+    const before = world.gate.hp
+    world.balls[0].y = H + 80
+    run(world, 0.05)
+    expect(permanent(world)).toBe(1)
+    expect(world.gate.hp).toBe(before - DRAIN_PENALTY_MULTIBALL)
+    expect(world.drainEvents().some((e) => e.type === 'drain' && e.value === DRAIN_PENALTY_MULTIBALL)).toBe(true)
+  })
+
+  it('charges the full penalty on the last permanent ball', () => {
+    const world = twoBalls()
+    const before = world.gate.hp
+    for (const ball of world.balls) ball.y = H + 80
+    run(world, 0.05)
+    expect(permanent(world)).toBe(0)
+    // A multiball wiped in one frame is one wipe, not a penalty per ball.
+    expect(world.gate.hp).toBe(before - DRAIN_PENALTY)
+  })
+
+  it('charges the full penalty when the last permanent ball drains and a temp ball is still flying', () => {
+    const world = twoBalls()
+    const before = world.gate.hp
+    const temp = createBall(225, 420, 0, 0, world.ballRadius)
+    temp.ttl = 5
+    world.balls.push(temp)
+    for (const ball of world.balls) if (ball.ttl === 0) ball.y = H + 80
+    run(world, 0.05)
+    expect(permanent(world)).toBe(0)
+    expect(world.gate.hp).toBe(before - DRAIN_PENALTY)
+  })
+
+  it('never charges the gate for a temporary ball leaving the field', () => {
+    const { world } = worldWithBall(9)
+    const before = world.gate.hp
+    const temp = createBall(225, 420, 0, 0, world.ballRadius)
+    temp.ttl = 0.3
+    world.balls.push(temp)
+    run(world, 0.5)
+    expect(world.balls.includes(temp)).toBe(false)
+    expect(world.gate.hp).toBe(before)
+
+    const dropped = createBall(225, 420, 0, 0, world.ballRadius)
+    dropped.ttl = 4
+    dropped.y = H + 80
+    world.balls.push(dropped)
+    run(world, 0.05)
+    expect(world.gate.hp).toBe(before)
+  })
+})
+
+describe('balance pack numbers', () => {
+  it('hits harder with the base ball', () => {
+    const { world } = worldWithBall(3)
+    const ball = world.balls[0]
+    // 575 px/s is a neutral speed factor (base damage * 1.0).
+    expect(BALL_BASE_DAMAGE).toBe(15)
+    expect(world.rollDamage(ball, 575)).toBeCloseTo(15, 5)
+  })
+
+  it('raises monster HP by 13% a wave instead of 17%', () => {
+    const goblin = monsterStats('goblin', 5)
+    expect(goblin.hp).toBe(Math.round(20 * (1 + 4 * 0.13)))
+    expect(goblin.hp).toBe(30)
+    const orc = monsterStats('orc', 10)
+    expect(orc.hp).toBe(Math.round(72 * (1 + 9 * 0.13)))
+    expect(orc.hp).toBe(156)
   })
 })
 

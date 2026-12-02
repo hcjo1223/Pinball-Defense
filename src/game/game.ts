@@ -1,4 +1,6 @@
+import { BOSS_CLEAR_REPAIR, GATE } from './constants'
 import { RNG } from './rng'
+import { isBossWave } from './waves'
 import { applyUpgrade, rollUpgrades, type UpgradeCard, type UpgradeState } from './upgrades'
 import { World, type GameEvent } from './world'
 
@@ -39,6 +41,9 @@ export class Game {
   /** Seconds left in the post-wave victory beat (0 = not clearing). */
   clearDelay = 0
 
+  /** Gate HP actually restored by the boss-clear bonus for the wave being cleared. */
+  bossClearRepair = 0
+
   private rng: RNG
   private accumulator = 0
   private readonly step: number
@@ -60,6 +65,7 @@ export class Game {
     this.runTime = 0
     this.hitstop = 0
     this.clearDelay = 0
+    this.bossClearRepair = 0
     this.wave = 1
     this.world.beginWave(1)
     this.world.launchBall()
@@ -170,6 +176,29 @@ export class Game {
    */
   private beginClearDelay(): void {
     this.clearDelay = WAVE_CLEAR_DELAY
+    // A boss wave repairs the gate on the way out. Book only what the gate
+    // actually took (it may already be at full HP) so the banner never claims
+    // more than was healed.
+    this.bossClearRepair = 0
+    if (isBossWave(this.wave)) {
+      const before = this.world.gate.hp
+      this.world.repairGate(BOSS_CLEAR_REPAIR)
+      const restored = this.world.gate.hp - before
+      this.bossClearRepair = restored
+      if (restored > 0) {
+        this.world.popups.push({
+          x: GATE.cx,
+          y: 718,
+          vy: -34,
+          text: `+${restored}`,
+          color: '#8dff9a',
+          size: 14,
+          life: 1.2,
+          maxLife: 1.2,
+        })
+        this.events.push({ type: 'bossRepair', value: restored })
+      }
+    }
     this.events.push({ type: 'waveClear', value: this.wave })
   }
 
