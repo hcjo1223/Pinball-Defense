@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 
 const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8')
 const css = readFileSync(resolve(process.cwd(), 'src/style.css'), 'utf8')
+const mainTs = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8')
+const renderTs = readFileSync(resolve(process.cwd(), 'src/game/render.ts'), 'utf8')
 
 /** The `{ ... }` body of a top-level CSS rule, by selector. */
 function rule(selector: string): string {
@@ -13,17 +15,16 @@ function rule(selector: string): string {
   return css.slice(index, css.indexOf('}', index))
 }
 
-/** The body of the phone-width media query that holds `marker`. */
-function phoneBlock(marker: string): string {
-  const open = '@media (max-width: 600px) {'
-  let start = css.indexOf(open)
+/** The body of every block of `marker` whose header contains `header`. */
+function block(header: string, marker: string): string {
+  let start = css.indexOf(header)
   while (start >= 0) {
     const end = css.indexOf('\n}', start)
-    const block = css.slice(start + open.length, end)
-    if (block.includes(marker)) return block
-    start = css.indexOf(open, start + 1)
+    const body = css.slice(start + header.length, end)
+    if (body.includes(marker)) return body
+    start = css.indexOf(header, start + 1)
   }
-  expect.fail(`no phone-width block holding ${marker}`)
+  expect.fail(`no block matching ${header} holding ${marker}`)
 }
 
 describe('iPhone safe area layout', () => {
@@ -63,24 +64,86 @@ describe('iPhone safe area layout', () => {
     expect(rule('#stage')).toContain('* 16 / 9')
   })
 
-  it('forces a 48px top inset on phone-width screens', () => {
-    // a normal iPhone Safari tab reports env(safe-area-inset-top) as 0px, which
-    // used to leave the WAVE · 성문 · KILL bar and the tool rail under the island;
-    // the floor is the island height and no more, so the board keeps its height
-    expect(phoneBlock('--safe-top')).toContain(
+  it('forces a 48px top inset on iPhone Safari only', () => {
+    // Safari tab (or home-screen app) paints under the status bar and reports
+    // env() = 0, so the floor is what keeps the WAVE · 성문 · KILL bar below the
+    // island; the floor is the island height and no more.
+    expect(block('@media (max-width: 600px) {', 'html.ios-safari')).toContain(
       '--safe-top: max(env(safe-area-inset-top, 0px), 48px)',
     )
+    expect(css).toContain('html.ios-safari {')
+    // main.ts is what tags the page, and only for Safari on iOS
+    expect(mainTs).toContain("classList.add('ios-safari')")
+    expect(mainTs).toContain('CriOS|FxiOS|EdgiOS|OPiOS|GSA')
   })
 
-  it('fills the whole usable box on phone-width screens — no side pillars', () => {
+  it('gives Chrome, Edge and Firefox on iOS no forced top band', () => {
+    // those browsers put their address bar outside the web view: a 48px floor
+    // there is a wasted black band and a shorter, squashed board
+    const phoneBlocks = css.split('@media (max-width: 600px)').slice(1)
+    for (const body of phoneBlocks) {
+      const head = body.slice(0, body.indexOf('\n}'))
+      if (head.includes('--safe-top')) {
+        expect(head, 'only html.ios-safari may raise --safe-top').toContain('html.ios-safari')
+        expect(head).not.toContain(':root')
+      }
+    }
+  })
+
+  it('fills the phone width without a viewport unit — no side pillars, no overflow', () => {
     // a 9:16 box inside a taller phone screen left black pillars down both sides
-    // plus the bezel ring (5u a side), so the board read as framed, not full
-    const block = phoneBlock('width: var(--avail-w)')
-    expect(block).toContain('width: var(--avail-w)')
-    expect(block).toContain('height: var(--avail-h)')
-    expect(block).toContain('box-shadow: none')
-    // the box is not centred inside #app: stretch leaves no sub-pixel sliver
-    expect(block).toContain('place-items: stretch')
+    // plus the bezel ring; `100vw` then made the box wider than the glass on
+    // Safari and cut the KILL chip and the plunger lane off the right edge
+    const stage = block('@media (max-width: 600px) {', 'aspect-ratio: 9 / 16')
+    expect(stage).toContain('width: min(100%, calc(var(--avail-h) * 9 / 16 * 1.05))')
+    expect(stage).toContain('max-width: 100%')
+    expect(stage).toContain('min-width: 0')
+    expect(stage).toContain('max-height: 100%')
+    expect(stage).toContain('aspect-ratio: 9 / 16')
+    expect(stage).toContain('box-shadow: none')
+    expect(stage).not.toContain('100vw')
+    expect(stage).not.toContain('var(--avail-w)')
+  })
+
+  it('never lets a short box squash the board more than 5%', () => {
+    // a Safari tab with its toolbar up leaves ~600px of height under a 393px
+    // width: filling it would stretch every round bumper into an ellipse, so the
+    // box stops at 5% off 9:16 and gives the rest back as narrow side bands
+    const stage = block('@media (max-width: 600px) {', 'aspect-ratio: 9 / 16')
+    expect(stage).toContain('* 1.05')
+  })
+
+  it('pins the app to the viewport so nothing can scroll it sideways', () => {
+    const app = rule('#app')
+    expect(app).toContain('position: fixed')
+    expect(app).toContain('inset: 0')
+    expect(app).toContain('max-width: 100%')
+    expect(app).toContain('overflow: hidden')
+    const page = rule('html,\nbody')
+    expect(page).toContain('width: 100%')
+    expect(page).toContain('max-width: 100%')
+    expect(page).toContain('overflow: hidden')
+  })
+
+  it('never sizes the canvas from JavaScript', () => {
+    // an inline px box outlives the layout that produced it: after Safari
+    // settles a toolbar the canvas keeps drawing at the old, larger size and the
+    // board's right edge slides off the glass. CSS owns the display size.
+    expect(renderTs).not.toContain('canvas.style.width')
+    expect(renderTs).not.toContain('canvas.style.height')
+    expect(renderTs).not.toContain('style.width =')
+    expect(rule('canvas#game')).toContain('width: 100%')
+    expect(rule('canvas#game')).toContain('height: 100%')
+  })
+
+  it('re-measures the box after Safari settles its toolbars', () => {
+    expect(mainTs).toContain('visualViewport')
+    expect(mainTs).toContain("addEventListener('pageshow'")
+    expect(mainTs).toContain('ResizeObserver')
+    // and never scales the HUD past what is on the glass
+    expect(mainTs).toContain('Math.min(rect.width, window.innerWidth')
+    // a stray double tap or pinch must not zoom the board out of place
+    expect(mainTs).toContain("'gesturestart'")
   })
 
   it('keeps the 9:16 arcade cabinet on desktop and tablet', () => {
@@ -90,7 +153,7 @@ describe('iPhone safe area layout', () => {
     expect(stage).toContain('width: min(var(--avail-w), calc(var(--avail-h) * 9 / 16))')
     expect(stage).toContain('box-shadow:')
     // the base rule comes first and the phone override later, so it wins on phones
-    expect(css.indexOf('#stage {')).toBeLessThan(css.indexOf('width: var(--avail-w)'))
+    expect(css.indexOf('#stage {')).toBeLessThan(css.indexOf('aspect-ratio: 9 / 16'))
   })
 
   it('pads the stage top by the forced inset and carries the HUD with it', () => {

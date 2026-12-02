@@ -44,7 +44,7 @@ beforeEach(() => {
 function drawOnce(game: Game, now = 1000): void {
   const canvas = document.createElement('canvas')
   const renderer = new Renderer(canvas)
-  renderer.resize(450, 800, 2)
+  renderer.resize(450, 2)
   renderer.draw(game, now)
 }
 
@@ -96,7 +96,7 @@ describe('Renderer', () => {
     const game = new Game(3)
     const canvas = document.createElement('canvas')
     const renderer = new Renderer(canvas)
-    renderer.resize(450, 800, 1)
+    renderer.resize(450, 1)
     renderer.drawIdleDemo(game.world, 1200)
     expect(game.world.flippers.some((f) => f.angle !== f.config.restAngle)).toBe(true)
   })
