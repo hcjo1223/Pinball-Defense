@@ -23,7 +23,7 @@ import {
   WALL_R,
 } from './constants'
 import type { Flipper } from './flipper'
-import type { Game } from './game'
+import { WAVE_CLEAR_DELAY, type Game } from './game'
 import type { Machine } from './machines'
 import type { World } from './world'
 import { blend } from './color'
@@ -141,6 +141,10 @@ export class Renderer {
     this.drawParticles(p, world)
     this.drawPopups(p, world)
     p.restore()
+
+    // The victory beat's banner sits above the shake so it stays readable while
+    // the last shot ricochets around underneath it.
+    if (game.phase === 'playing' && game.clearDelay > 0) this.drawClearBanner(p, game, now)
 
     this.drawEdgeShade(p)
     if (game.phase === 'title') this.drawTitleShade(p, now)
@@ -712,6 +716,49 @@ export class Renderer {
     p.globalAlpha = 1
     p.fillStyle = 'rgba(6, 10, 24, 0.35)'
     for (let y = 0; y < DOT_H; y += 4) p.fillRect(0, y, DOT_W, 2)
+  }
+
+  /**
+   * "WAVE N CLEAR!" for the one-second victory beat: the pack is gone, the
+   * balls are still flying, and the bar underneath drains until the draft opens.
+   */
+  private drawClearBanner(p: CanvasRenderingContext2D, game: Game, now: number): void {
+    const left = Math.max(0, Math.min(1, game.clearDelay / WAVE_CLEAR_DELAY))
+    const pulse = 0.88 + Math.sin(now * 0.012) * 0.12
+    const cx = Math.round(DOT_W / 2)
+    const cy = 186
+    const w = 168
+    const h = 22
+    const x0 = cx - Math.round(w / 2)
+    const y0 = cy - 15
+    const text = `WAVE ${game.wave} CLEAR!`
+
+    // dark pixel plate so the banner reads over the busy field
+    p.fillStyle = 'rgba(4, 6, 14, 0.84)'
+    p.fillRect(x0, y0, w, h)
+    p.fillStyle = 'rgba(94, 231, 255, 0.55)'
+    p.fillRect(x0, y0, w, 1)
+    p.fillRect(x0, y0 + h - 1, w, 1)
+    p.fillRect(x0, y0, 1, h)
+    p.fillRect(x0 + w - 1, y0, 1, h)
+
+    p.textAlign = 'center'
+    p.font = '13px "Galmuri11", "DungGeunMo", monospace'
+    p.globalAlpha = pulse
+    p.fillStyle = '#05070f'
+    p.fillText(text, cx + 1, cy + 1)
+    p.fillStyle = '#ffe9a8'
+    p.fillText(text, cx, cy)
+
+    // the victory beat itself, draining until the draft opens
+    const barW = 128
+    const barX = cx - Math.round(barW / 2)
+    p.globalAlpha = 1
+    p.fillStyle = '#0b1220'
+    p.fillRect(barX, cy + 4, barW, 3)
+    p.fillStyle = '#5ee7ff'
+    p.fillRect(barX, cy + 4, Math.max(1, Math.round(barW * left)), 3)
+    p.textAlign = 'left'
   }
 
   private drawHitstop(p: CanvasRenderingContext2D): void {

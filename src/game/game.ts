@@ -5,6 +5,12 @@ import { World, type GameEvent } from './world'
 export type Phase = 'title' | 'playing' | 'upgrade' | 'paused' | 'gameover'
 
 export const FIXED_STEP = 1 / 120
+/**
+ * Victory beat between the last monster dying and the reward draft: the table
+ * keeps playing for a second so the balls finish their arcs (and the WAVE CLEAR
+ * banner lands) instead of freezing mid-flight.
+ */
+export const WAVE_CLEAR_DELAY = 1.0
 
 export interface RunSummary {
   wave: number
@@ -30,6 +36,8 @@ export class Game {
   runTime = 0
   /** Seconds of brief simulation freeze left (impact hitstop). Cosmetic only. */
   hitstop = 0
+  /** Seconds left in the post-wave victory beat (0 = not clearing). */
+  clearDelay = 0
 
   private rng: RNG
   private accumulator = 0
@@ -51,6 +59,7 @@ export class Game {
     this.accumulator = 0
     this.runTime = 0
     this.hitstop = 0
+    this.clearDelay = 0
     this.wave = 1
     this.world.beginWave(1)
     this.world.launchBall()
@@ -100,6 +109,20 @@ export class Game {
     if (this.phase !== 'playing') return
     this.runTime += dt
 
+    // Victory beat: the wave is already won, so nothing spawns and nothing can
+    // undo it. The table keeps simulating (balls bounce, effects settle) for
+    // WAVE_CLEAR_DELAY seconds, then the draft opens.
+    if (this.clearDelay > 0) {
+      this.simulate(dt)
+      this.clearDelay = Math.max(0, this.clearDelay - dt)
+      if (this.world.gate.hp <= 0) {
+        this.endRun()
+        return
+      }
+      if (this.clearDelay === 0) this.openUpgradeDraft()
+      return
+    }
+
     // Hitstop: a boss kill or a very fast ball impact freezes the simulation
     // for a few frames so the hit lands. Events already queued still surface.
     if (this.hitstop > 0) {
@@ -108,6 +131,18 @@ export class Game {
       return
     }
 
+    this.simulate(dt)
+
+    if (this.world.gate.hp <= 0) {
+      this.endRun()
+      return
+    }
+
+    if (this.world.isWaveCleared()) this.beginClearDelay()
+  }
+
+  /** One frame of the fixed-step simulation plus the events it produced. */
+  private simulate(dt: number): void {
     this.accumulator += Math.min(dt, 0.1)
 
     let steps = 0
@@ -121,15 +156,21 @@ export class Game {
     const fresh = this.world.drainEvents()
     this.events.push(...fresh)
     this.applyHitstop(fresh)
+  }
 
-    if (this.world.gate.hp <= 0) {
-      this.phase = 'gameover'
-      this.bestScore = Math.max(this.bestScore, this.world.score)
-      this.events.push({ type: 'gameOver' })
-      return
-    }
+  private endRun(): void {
+    this.phase = 'gameover'
+    this.bestScore = Math.max(this.bestScore, this.world.score)
+    this.events.push({ type: 'gameOver' })
+  }
 
-    if (this.world.isWaveCleared()) this.openUpgradeDraft()
+  /**
+   * The last monster is down: announce it and start the victory beat. The draft
+   * is held back for WAVE_CLEAR_DELAY so the final shot can play out.
+   */
+  private beginClearDelay(): void {
+    this.clearDelay = WAVE_CLEAR_DELAY
+    this.events.push({ type: 'waveClear', value: this.wave })
   }
 
   /** Boss kills stop the table for 70 ms; huge ball hits for a couple frames. */
@@ -155,8 +196,9 @@ export class Game {
 
   private openUpgradeDraft(): void {
     this.phase = 'upgrade'
+    this.clearDelay = 0
+    this.hitstop = 0
     this.offers = rollUpgrades(this.world, this.state, this.rng, 3)
-    this.events.push({ type: 'waveClear', value: this.wave })
   }
 
   /** Picks one of the offered cards and starts the next wave. */
@@ -167,6 +209,7 @@ export class Game {
     applyUpgrade(this.world, this.state, card)
     this.events.push({ type: 'upgrade', value: this.wave })
     this.wave += 1
+    this.clearDelay = 0
     this.world.beginWave(this.wave)
     this.offers = []
     this.phase = 'playing'

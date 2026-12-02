@@ -72,6 +72,17 @@ describe('Renderer', () => {
     expect(() => drawOnce(game, 5000)).not.toThrow()
   })
 
+  it('draws the victory-beat banner while the wave is clearing', () => {
+    const game = new Game(2)
+    game.start()
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.update(1 / 60)
+    expect(game.phase).toBe('playing')
+    expect(game.clearDelay).toBeGreaterThan(0)
+    expect(() => drawOnce(game, 3000)).not.toThrow()
+  })
+
   it('draws while the flippers are mid-flip', () => {
     const game = new Game(3)
     game.start()

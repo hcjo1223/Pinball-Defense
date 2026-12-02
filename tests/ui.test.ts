@@ -24,6 +24,14 @@ function makeHandlers(): UIHandlers {
   }
 }
 
+/** Empties the field and runs out the one-second victory beat. */
+function clearWave(game: Game): void {
+  game.world.spawnQueue = []
+  game.world.monsters = []
+  game.update(1 / 60)
+  for (let t = 0; t < 1.05; t += 1 / 60) game.update(1 / 60)
+}
+
 beforeEach(() => {
   mountMarkup()
 })
@@ -65,9 +73,7 @@ describe('UI', () => {
     const ui = new UI(handlers)
     const game = new Game(5)
     game.start()
-    game.world.spawnQueue = []
-    game.world.monsters = []
-    game.update(1 / 60)
+    clearWave(game)
     ui.sync(game)
 
     const cards = document.querySelectorAll<HTMLButtonElement>('.card')
@@ -137,9 +143,7 @@ describe('UI', () => {
     const game = new Game(5)
     game.start()
     game.world.installMachine('coil')
-    game.world.spawnQueue = []
-    game.world.monsters = []
-    game.update(1 / 60)
+    clearWave(game)
     ui.sync(game)
 
     const ids = [...document.querySelectorAll<HTMLButtonElement>('.card')].map((c) => c.dataset.id)
