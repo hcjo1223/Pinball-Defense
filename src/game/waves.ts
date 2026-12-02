@@ -23,8 +23,9 @@ export const SPAWN_INTRO = 1.1
 
 /**
  * Gap between the spawns of a wave, before the random jitter. The base pacing
- * is divided by SPAWN_RATE (1.2), so spawns land 1/1.2 = 0.833x apart and the
- * monsters pour out 1.2x faster.
+ * is divided by SPAWN_RATE (0.85), so spawns land 1/0.85 = 1.18x apart: about
+ * 18% more room than the base pacing and 1.41x the room of the 1.2 trial,
+ * letting the player set up a shot between packs.
  */
 export function spawnGap(wave: number): number {
   return Math.max(SPAWN_GAP_MIN, SPAWN_GAP_BASE - wave * SPAWN_GAP_PER_WAVE) / SPAWN_RATE

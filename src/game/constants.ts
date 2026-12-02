@@ -52,12 +52,13 @@ export const MULTIBALL_RESPAWN_DELAY = 0.7
 export const SPAWN: Vec = { x: 225, y: 104 }
 
 /**
- * How much faster monsters are released into the field than the base pacing:
- * the gaps between spawns shrink to 1 / SPAWN_RATE of their old length, so a
- * wave empties its queue about 17% sooner while the walk speed (the PR #5
- * balance) stays exactly as it was.
+ * Monster release rate against the base pacing: the gap between spawns is
+ * 1 / SPAWN_RATE of the base gap. At 1.2 (the earlier pass) the queue emptied
+ * ~17% sooner and the field flooded; 0.85 stretches each gap to ~1.18x the
+ * base — about 1.41x the breathing room of 1.2 — so the player can line up a
+ * shot between packs. Walk speed (the PR #5 balance) is untouched.
  */
-export const SPAWN_RATE = 1.2
+export const SPAWN_RATE = 0.85
 
 /**
  * Every castle wall is a capsule of this radius, and the stone art is painted
