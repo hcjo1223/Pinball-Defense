@@ -53,8 +53,14 @@ import {
 } from './machines'
 import {
   createMonster,
+  knockbackResist,
   resetMonsterIds,
   syncMonsterPosition,
+  WIZARD_AURA_RADIUS,
+  WIZARD_BUFF_SPEED,
+  WIZARD_BUFF_TIME,
+  WIZARD_CAST_ANIM,
+  WIZARD_CAST_INTERVAL,
   type Monster,
   type MonsterType,
 } from './monster'
@@ -81,6 +87,7 @@ export type GameEventType =
   | 'bossRepair'
   | 'waveStart'
   | 'waveClear'
+  | 'cast'
   | 'upgrade'
   | 'gameOver'
 
@@ -135,6 +142,18 @@ export interface Arc {
   color: string
 }
 
+/** An expanding dot ring: impact shockwaves and the wizard's aura. */
+export interface Shockwave {
+  x: number
+  y: number
+  /** Dot radius at birth and at the end of its life. */
+  r0: number
+  r1: number
+  life: number
+  maxLife: number
+  color: string
+}
+
 /** Player-wide permanent modifiers, driven by the roguelite upgrade cards. */
 export interface Mods {
   ballDamage: number
@@ -167,6 +186,9 @@ const MONSTER_COLOR: Record<MonsterType, string> = {
   scout: '#ffd166',
   orc: '#ff8a5b',
   boss: '#c084ff',
+  goblin_warrior: '#b9f7c4',
+  goblin_wizard: '#a98bff',
+  undead_knight: '#9dffe8',
 }
 
 export class World {
@@ -181,6 +203,7 @@ export class World {
   particles: Particle[] = []
   popups: Popup[] = []
   arcs: Arc[] = []
+  shockwaves: Shockwave[] = []
   events: GameEvent[] = []
 
   gate = { hp: GATE_MAX_HP, maxHp: GATE_MAX_HP, flash: 0 }
@@ -897,7 +920,8 @@ export class World {
           ball.hitCooldowns.set(monster.id, 0.09)
           const speed = Math.hypot(ball.vx, ball.vy)
           this.hitMonster(monster, this.rollDamage(ball, speed), hit.nx, hit.ny, speed)
-          const knock = (ball.pierceKnock || 3.2) * this.mods.knockback
+          const resist = knockbackResist(monster.type)
+          const knock = (ball.pierceKnock || 3.2) * this.mods.knockback * resist
           monster.kx += hit.nx * knock
           monster.ky += hit.ny * knock
         }
@@ -945,15 +969,28 @@ export class World {
     chainDepth = 0,
   ): void {
     if (!monster.alive) return
+    const resist = knockbackResist(monster.type)
     monster.hp -= damage
     monster.hitFlash = 0.16
-    monster.stun = Math.max(monster.stun, 0.12)
-    const impulse = clamp(speed * 0.022, 0, 15) * this.mods.knockback
+    monster.stun = Math.max(monster.stun, 0.12 * resist)
+    const impulse = clamp(speed * 0.022, 0, 15) * this.mods.knockback * resist
     monster.kx += nx * impulse
     monster.ky += ny * impulse
-    monster.s = Math.max(0, monster.s - 2.5)
+    monster.s = Math.max(0, monster.s - 2.5 * resist)
 
-    this.burst(monster.x + monster.kx, monster.y + monster.ky, '#ffffff', 3, 90)
+    // White hit flash: a dot spark burst plus a ring that snaps outward. The
+    // ring is what makes a hit legible on the bright lawn — the burst alone
+    // disappears into the grass colour.
+    this.burst(monster.x + monster.kx, monster.y + monster.ky, '#ffffff', 5, 110)
+    this.burst(monster.x + monster.kx, monster.y + monster.ky, '#ffd166', 2, 70)
+    this.ring(
+      monster.x + monster.kx,
+      monster.y + monster.ky,
+      2,
+      monster.type === 'boss' ? 24 : 12,
+      '#ffffff',
+      0.2,
+    )
     this.popups.push({
       x: monster.x + monster.kx,
       y: monster.y + monster.ky - monster.r - 6,
@@ -1017,7 +1054,9 @@ export class World {
       life: 0.9,
       maxLife: 0.9,
     })
-    this.burst(monster.x, monster.y, MONSTER_COLOR[monster.type], isBoss ? 34 : 12, isBoss ? 260 : 150)
+    this.burst(monster.x, monster.y, MONSTER_COLOR[monster.type], isBoss ? 34 : 16, isBoss ? 260 : 170)
+    this.burst(monster.x, monster.y, '#ffffff', isBoss ? 12 : 5, isBoss ? 300 : 150)
+    this.ring(monster.x, monster.y, 3, isBoss ? 34 : 16, MONSTER_COLOR[monster.type], isBoss ? 0.5 : 0.28)
     if (isBoss) this.shake = Math.max(this.shake, 11)
     this.events.push({ type: 'kill', x: monster.x, y: monster.y, value: isBoss ? 1 : 0 })
 
@@ -1154,7 +1193,20 @@ export class World {
       if (!monster.alive) continue
       monster.hitFlash = Math.max(0, monster.hitFlash - dt)
       monster.stun = Math.max(0, monster.stun - dt)
+      monster.buffT = Math.max(0, monster.buffT - dt)
       monster.wobble += dt * (monster.type === 'scout' ? 12 : 6)
+
+      // A wizard plants its aura on its own clock, buffing every ally in reach
+      // (itself included) so the pack presses the gate faster under it.
+      if (monster.type === 'goblin_wizard') {
+        monster.castT -= dt
+        monster.castAnim = Math.max(0, monster.castAnim - dt)
+        if (monster.castT <= 0) {
+          monster.castT = WIZARD_CAST_INTERVAL
+          monster.castAnim = WIZARD_CAST_ANIM
+          this.wizardCast(monster)
+        }
+      }
 
       if (monster.burnT > 0) {
         monster.burnT = Math.max(0, monster.burnT - dt)
@@ -1186,7 +1238,8 @@ export class World {
       monster.ky *= decay
 
       const slow = monster.stun > 0 ? 0.35 : 1
-      monster.s += monster.speed * slow * dt
+      const buff = monster.buffT > 0 ? WIZARD_BUFF_SPEED : 1
+      monster.s += monster.speed * slow * buff * dt
       syncMonsterPosition(monster)
 
       if (monster.s >= PATH_INFO[monster.lane % PATH_INFO.length].total) {
@@ -1195,6 +1248,43 @@ export class World {
         this.burst(monster.x, monster.y, '#ff5e5e', 10, 130)
       }
     }
+  }
+
+  /**
+   * The wizard's aura: a purple ring drops onto the ground and every monster
+   * inside it (the wizard included) walks faster for a couple of seconds.
+   */
+  wizardCast(wizard: Monster): void {
+    for (const other of this.monsters) {
+      if (!other.alive) continue
+      const d = Math.hypot(other.x - wizard.x, other.y - wizard.y)
+      if (d > WIZARD_AURA_RADIUS) continue
+      other.buffT = Math.max(other.buffT, WIZARD_BUFF_TIME)
+    }
+    this.ring(wizard.x, wizard.y, 4, WIZARD_AURA_RADIUS * 0.45, '#a98bff', 0.5)
+    this.ring(wizard.x, wizard.y, 3, WIZARD_AURA_RADIUS * 0.3, '#5ee7ff', 0.4)
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      const v = 90 + (i % 3) * 24
+      this.particles.push({
+        x: wizard.x + Math.cos(a) * 8,
+        y: wizard.y + Math.sin(a) * 6,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - 24,
+        life: 0.45,
+        maxLife: 0.45,
+        size: 2,
+        color: i % 2 === 0 ? '#c9b4ff' : '#7ff0ff',
+        gravity: -40,
+      })
+    }
+    this.events.push({ type: 'cast', x: wizard.x, y: wizard.y })
+  }
+
+  /** Queues an expanding dot ring (impact shockwaves, auras, kill bursts). */
+  ring(x: number, y: number, r0: number, r1: number, color: string, life = 0.26): void {
+    this.shockwaves.push({ x, y, r0, r1, life, maxLife: life, color })
+    if (this.shockwaves.length > 48) this.shockwaves.splice(0, this.shockwaves.length - 48)
   }
 
   damageGate(amount: number, x: number, y: number): void {
@@ -1260,6 +1350,9 @@ export class World {
 
     for (const arc of this.arcs) arc.life -= dt
     this.arcs = this.arcs.filter((a) => a.life > 0)
+
+    for (const wave of this.shockwaves) wave.life -= dt
+    this.shockwaves = this.shockwaves.filter((w) => w.life > 0)
   }
 
   drainEvents(): GameEvent[] {

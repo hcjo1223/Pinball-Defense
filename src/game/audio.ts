@@ -123,6 +123,10 @@ export class AudioEngine {
         this.noise(0.045, 0.06, 2600)
         this.tone('square', 520, 300, 0.05, 0.04)
         break
+      case 'cast':
+        this.tone('sine', 620, 980, 0.18, 0.05)
+        this.tone('triangle', 930, 1240, 0.14, 0.04, 0.06)
+        break
       case 'kill':
         this.tone('square', 460, 780, 0.09, 0.05)
         break

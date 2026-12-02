@@ -203,12 +203,18 @@ describe('flipper geometry at the gate', () => {
 
 describe('monster march speed', () => {
   /** March speeds of the first pass, before the "enemies too fast" pass. */
-  const FIRST_PASS: Record<MonsterType, number> = { goblin: 36, scout: 74, orc: 22, boss: 15 }
+  const FIRST_PASS: Partial<Record<MonsterType, number>> = {
+    goblin: 36,
+    scout: 74,
+    orc: 22,
+    boss: 15,
+  }
   const types = Object.keys(FIRST_PASS) as MonsterType[]
 
   it('walks every unit about a third slower than the first pass', () => {
     for (const type of types) {
-      const ratio = monsterStats(type, 1).speed / FIRST_PASS[type]
+      const baseline = FIRST_PASS[type]!
+      const ratio = monsterStats(type, 1).speed / baseline
       expect(ratio, `${type} speed vs first pass`).toBeGreaterThanOrEqual(0.62)
       expect(ratio, `${type} speed vs first pass`).toBeLessThanOrEqual(0.7)
     }

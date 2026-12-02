@@ -25,6 +25,7 @@ import {
 import type { Flipper } from './flipper'
 import { WAVE_CLEAR_DELAY, type Game } from './game'
 import type { Machine } from './machines'
+import { WIZARD_CAST_ANIM, WIZARD_AURA_RADIUS } from './monster'
 import type { World } from './world'
 import { blend } from './color'
 import {
@@ -42,18 +43,18 @@ import { ballSkin, buildSpriteLibrary, type SpriteLibrary } from '../render/spri
 import { GATE_DOTS, drawSlot, paintBoard } from '../render/tiles'
 
 const C = {
-  iron: '#0b1220',
-  stone: '#2b3a63',
-  stoneLit: '#5b7bb8',
+  iron: '#20252c',
+  stone: '#5f6875',
+  stoneLit: '#b9c2cf',
   torch: '#ffb347',
-  wood: '#6b4526',
-  woodLit: '#8a5c33',
-  woodDark: '#3f2714',
-  rubber: '#e23b4a',
-  rubberLit: '#ff6b78',
-  metal: '#3f7fae',
-  metalLit: '#8fd8f6',
-  ink: '#0a0f1e',
+  wood: '#5f6875',
+  woodLit: '#6e7885',
+  woodDark: '#39404a',
+  rubber: '#ef7a2f',
+  rubberLit: '#ffab5e',
+  metal: '#8b94a1',
+  metalLit: '#d6dee9',
+  ink: '#12151b',
 }
 
 /** Angle quantisation for flippers: 96 steps keeps the staircase tidy. */
@@ -145,6 +146,7 @@ export class Renderer {
     this.drawMonsters(p, world, now)
     this.drawBalls(p, world, now)
     this.drawFlippers(p, world, now)
+    this.drawShockwaves(p, world)
     this.drawArcs(p, world)
     this.drawParticles(p, world)
     this.drawPopups(p, world)
@@ -233,22 +235,22 @@ export class Renderer {
     const squash = world.plunger.squash
 
     // shaft and coil: alternating bars so the spring reads as a coiled rod
-    p.fillStyle = '#2a2033'
+    p.fillStyle = '#20252c'
     fillDots(p, midX - 1, plateY + 3, 2, Math.max(1, floorY - plateY - 3))
     for (let y = plateY + 3; y < floorY - 1; y += 2) {
       const wide = (y - plateY) % 4 === 1 ? 0 : 1
-      p.fillStyle = '#7d8aa8'
+      p.fillStyle = '#6f7885'
       fillDots(p, x0 + 2 + wide, y, x1 - x0 - 4 - wide * 2, 1)
-      p.fillStyle = '#b9c6e0'
+      p.fillStyle = '#c3cbd6'
       fillDots(p, x0 + 3 + wide, y, Math.max(1, x1 - x0 - 8 - wide * 2), 1)
     }
 
     // plate (the ball sits on this)
-    p.fillStyle = '#0b1220'
+    p.fillStyle = '#20252c'
     fillDots(p, x0 - 1, plateY, x1 - x0 + 2, 4)
-    p.fillStyle = '#c3cfe6'
+    p.fillStyle = '#d6dee9'
     fillDots(p, x0, plateY, x1 - x0, 2)
-    p.fillStyle = '#6d7d9c'
+    p.fillStyle = '#6f7885'
     fillDots(p, x0, plateY + 2, x1 - x0, 1)
 
     // launch streaks while the spring snaps back
@@ -295,11 +297,11 @@ export class Renderer {
     }
 
     // iron bands
-    p.fillStyle = C.iron
+    p.fillStyle = C.ink
     for (const y of [innerTop + 4, innerTop + 16, innerTop + 26]) {
       p.fillRect(innerLeft, y, innerRight - innerLeft, 2)
     }
-    p.fillStyle = '#3c4a68'
+    p.fillStyle = C.metalLit
     for (const y of [innerTop + 4, innerTop + 16, innerTop + 26]) {
       p.fillRect(innerLeft + 2, y, innerRight - innerLeft - 4, 1)
     }
@@ -327,7 +329,7 @@ export class Renderer {
     }
 
     // rim highlight, brighter right after a hit
-    p.fillStyle = stage === 0 ? '#5b7bb8' : stage === 1 ? '#c78a4a' : '#d6604f'
+    p.fillStyle = stage === 0 ? '#b9c2cf' : stage === 1 ? '#e0a63c' : '#d6604f'
     p.fillRect(innerLeft, innerTop, innerRight - innerLeft, 1)
     if (flash > 0.05) {
       p.globalAlpha = Math.min(0.8, flash)
@@ -350,9 +352,9 @@ export class Renderer {
       [84, 352],
       [141, 352],
     ] as const) {
-      p.fillStyle = '#2a1a24'
+      p.fillStyle = '#20252c'
       p.fillRect(tx - 1, torchY + 4, 3, 6)
-      p.fillStyle = '#4a3320'
+      p.fillStyle = '#5b6470'
       p.fillRect(tx - 2, torchY + 3, 5, 1)
       p.globalAlpha = 0.55 + Math.sin(now * 0.017 + tx) * 0.2
       p.fillStyle = 'rgba(255, 178, 88, 0.6)'
@@ -509,7 +511,49 @@ export class Renderer {
         p.globalAlpha = 1
       }
 
+      // The wizard's cast: a purple aura ring spreads under the pack while
+      // the cyan inner ring snaps tight, so the buff is readable at a glance.
+      if (monster.type === 'goblin_wizard') {
+        const cast = monster.castAnim > 0 ? monster.castAnim / WIZARD_CAST_ANIM : 0
+        if (cast > 0) {
+          const t = 1 - cast
+          const reach = (WIZARD_AURA_RADIUS / 2) * (0.3 + t * 0.8)
+          p.globalAlpha = cast * 0.75
+          p.fillStyle = '#a98bff'
+          dotRing(p, x, y, reach, reach * 0.6, 44)
+          p.fillStyle = '#5ee7ff'
+          dotRing(p, x, y, reach * 0.55, reach * 0.34, 32)
+          p.globalAlpha = 1
+        }
+      }
+
       blitSprite(p, sprite, x, y + bob)
+
+      // Staff orb and visor glow go over the body, so the sprite behind them
+      // cannot swallow the light.
+      if (monster.type === 'goblin_wizard') {
+        const pulse = 0.6 + Math.sin(now * 0.008 + monster.id) * 0.4
+        p.globalAlpha = 0.45 + pulse * 0.45
+        p.fillStyle = '#c9b4ff'
+        dotDisc(p, x + 6, y - 3, 2.2)
+        p.fillStyle = '#eaffff'
+        p.fillRect(x + 6, y - 4, 1, 1)
+        p.globalAlpha = 1
+      }
+
+      // Undead knight: the visor burns cyan between the hits.
+      if (monster.type === 'undead_knight') {
+        const glow = 0.55 + Math.sin(now * 0.01 + monster.id) * 0.35
+        p.globalAlpha = glow
+        p.fillStyle = '#9dffe8'
+        p.fillRect(x - 4, y - 5, 2, 1)
+        p.fillRect(x + 3, y - 5, 2, 1)
+        p.globalAlpha = Math.min(1, glow + 0.35)
+        p.fillStyle = '#e8fffb'
+        p.fillRect(x - 4, y - 5, 1, 1)
+        p.fillRect(x + 4, y - 5, 1, 1)
+        p.globalAlpha = 1
+      }
 
       if (monster.burnT > 0) {
         p.fillStyle = '#ffb347'
@@ -553,21 +597,51 @@ export class Renderer {
       const x = snap(ball.x)
       const y = snap(ball.y)
 
-      // pixel after-image of 2 x 2 dots
+      // pixel after-image: 2 x 2 dots tapering to 1, coloured by the element
+      const piercing = ball.pierceT > 0
+      const trailColor = piercing
+        ? '#9ff5ff'
+        : skin === 'fire'
+          ? '#ffd166'
+          : skin === 'split'
+            ? '#a8ffb4'
+            : skin === 'chain'
+              ? '#9ad8ff'
+              : '#e2ecf7'
+      const sparkColor = skin === 'fire' ? '#fff3c0' : piercing ? '#eaffff' : '#ffffff'
+      const trailAlpha = skin === 'fire' || piercing ? 0.75 : skin === 'steel' ? 0.3 : 0.55
+      // A comet tail rather than loose dots: each step is a short dot line, so
+      // the after-image stays continuous however fast the ball is travelling.
+      let prev: { x: number; y: number } | null = null
       for (let i = 0; i < ball.trail.length; i++) {
         const point = ball.trail[i]
         const t = (i + 1) / ball.trail.length
-        p.globalAlpha = t * 0.35
-        p.fillStyle = skin === 'fire' ? '#ff9a3c' : skin === 'split' ? '#6ee77f' : skin === 'chain' ? '#7fd8ff' : '#9fc4e0'
-        const size = t > 0.7 ? 3 : 2
-        fillDots(p, snap(point.x) - 1, snap(point.y) - 1, size, size)
+        p.globalAlpha = t * trailAlpha
+        p.fillStyle = trailColor
+        const size = t > 0.6 ? 3 : 2
+        if (prev) dotLine(p, snap(prev.x), snap(prev.y), snap(point.x), snap(point.y), size)
+        else fillDots(p, snap(point.x) - 1, snap(point.y) - 1, size, size)
+        prev = point
+        // every third dot of a hot trail gets a bright core, so the ember
+        // reads as sparks rather than a smeared line
+        if (t > 0.35 && i % 3 === 0) {
+          p.globalAlpha = t * 0.85
+          p.fillStyle = sparkColor
+          p.fillRect(snap(point.x), snap(point.y), 1, 1)
+        }
       }
       p.globalAlpha = 1
 
       if (skin === 'fire') {
         p.globalAlpha = 0.3 + Math.sin(now * 0.01) * 0.1
         p.fillStyle = '#ff6a2a'
-        dotDisc(p, x, y, 6)
+        dotDisc(p, x, y, 7)
+        // flickering tongues around the core
+        for (let i = 0; i < 4; i++) {
+          const a = now * 0.006 + (i * Math.PI) / 2
+          p.fillStyle = i % 2 === 0 ? '#ffd166' : '#ff8a3c'
+          p.fillRect(Math.round(x + Math.cos(a) * 6), Math.round(y + Math.sin(a) * 5 - 1), 1, 1)
+        }
         p.globalAlpha = 1
       }
 
@@ -577,6 +651,9 @@ export class Renderer {
         p.globalAlpha = 0.4 + Math.sin(now * 0.02) * 0.15
         p.fillStyle = '#9ff5ff'
         dotRing(p, x, y, 7, 6, 20)
+        p.globalAlpha = 0.22
+        p.fillStyle = '#eaffff'
+        dotRing(p, x, y, 9, 8, 24)
         p.globalAlpha = 1
       }
 
@@ -608,29 +685,29 @@ export class Renderer {
     const ny = -Math.cos(angle)
 
     // dark base plate under the metal
-    p.fillStyle = '#091320'
+    p.fillStyle = '#1c2129'
     dotLine(p, px, py, tipX, tipY, thickness + 3)
 
-    // metal body
-    p.fillStyle = flipper.active ? blend('#5bc0f0', '#ffffff', hot * 0.4) : '#4a9bd0'
+    // slate metal body, white-hot while it swings
+    p.fillStyle = flipper.active ? blend('#c9d3e0', '#ffffff', hot * 0.5) : '#b9c3d1'
     dotLine(p, px, py, tipX, tipY, thickness)
-    p.fillStyle = '#8fd8f6'
-    dotLine(p, px + nx * 1.2, py + ny * 1.2, tipX + nx * 1.2, tipY + ny * 1.2, 2)
+    p.fillStyle = '#f4f8ff'
+    dotLine(p, px + nx * 1.4, py + ny * 1.4, tipX + nx * 1.4, tipY + ny * 1.4, 2)
 
-    // red rubber on the striking face
+    // orange rubber on the striking face, like a real arcade paddle
     const rx = nx * (thickness / 2 - 0.4)
     const ry = ny * (thickness / 2 - 0.4)
     p.fillStyle = C.rubber
-    dotLine(p, px + rx, py + ry, tipX + rx, tipY + ry, 2)
-    p.fillStyle = flipper.active ? C.rubberLit : '#b02d3a'
+    dotLine(p, px + rx, py + ry, tipX + rx, tipY + ry, 3)
+    p.fillStyle = flipper.active ? C.rubberLit : '#c9621f'
     dotLine(p, px + rx * 0.9, py + ry * 0.9, tipX + rx * 0.9, tipY + ry * 0.9, 1)
 
     // pivot hub
-    p.fillStyle = '#0d1730'
+    p.fillStyle = '#20252c'
     dotDisc(p, px, py, 4)
-    p.fillStyle = '#8fd8f6'
+    p.fillStyle = '#c3cbd6'
     dotDisc(p, px, py, 2)
-    p.fillStyle = '#e9f7ff'
+    p.fillStyle = '#ffffff'
     p.fillRect(px - 1, py - 1, 1, 1)
 
     // tip cap
@@ -645,6 +722,19 @@ export class Renderer {
     }
   }
 
+  private drawShockwaves(p: CanvasRenderingContext2D, world: World): void {
+    for (const wave of world.shockwaves) {
+      const life = Math.max(0, wave.life / wave.maxLife)
+      const t = 1 - life
+      const r = wave.r0 + (wave.r1 - wave.r0) * t
+      const ry = wave.r1 > 40 ? r * 0.62 : r
+      p.globalAlpha = life * 0.85
+      p.fillStyle = wave.color
+      dotRing(p, snap(wave.x), snap(wave.y), r, ry, Math.max(24, Math.round(r * 8)))
+    }
+    p.globalAlpha = 1
+  }
+
   private drawArcs(p: CanvasRenderingContext2D, world: World): void {
     for (const arc of world.arcs) {
       const life = Math.max(0, arc.life / arc.maxLife)
@@ -657,6 +747,9 @@ export class Renderer {
       const dist = Math.hypot(dx, dy) || 1
       const nx = -dy / dist
       const ny = dx / dist
+      p.globalAlpha = (0.35 + life * 0.65) * 0.3
+      p.fillStyle = arc.color
+      dotLine(p, x0, y0, x1, y1, 4)
       p.globalAlpha = 0.35 + life * 0.65
       p.fillStyle = arc.color
       let prevX = x0
@@ -707,12 +800,12 @@ export class Renderer {
   }
 
   private drawEdgeShade(p: CanvasRenderingContext2D): void {
-    p.fillStyle = 'rgba(3, 6, 14, 0.28)'
+    p.fillStyle = 'rgba(16, 22, 30, 0.16)'
     p.fillRect(0, 0, DOT_W, 3)
     p.fillRect(0, DOT_H - 3, DOT_W, 3)
     p.fillRect(0, 0, 3, DOT_H)
     p.fillRect(DOT_W - 3, 0, 3, DOT_H)
-    p.fillStyle = 'rgba(3, 6, 14, 0.18)'
+    p.fillStyle = 'rgba(16, 22, 30, 0.1)'
     p.fillRect(3, 3, DOT_W - 6, 1)
     p.fillRect(3, DOT_H - 4, DOT_W - 6, 1)
   }

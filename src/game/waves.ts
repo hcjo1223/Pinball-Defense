@@ -35,6 +35,33 @@ export function isBossWave(wave: number): boolean {
   return wave > 0 && wave % BOSS_INTERVAL === 0
 }
 
+/**
+ * When each elite joins the march. The warrior is the first step up (wave 2),
+ * the wizard follows and turns the pack into a moving buff (wave 3), and the
+ * undead knight arrives as the wave-4 wall the player has to plan around.
+ */
+export const ELITE_FROM_WAVE: Record<'goblin_warrior' | 'goblin_wizard' | 'undead_knight', number> = {
+  goblin_warrior: 2,
+  goblin_wizard: 3,
+  undead_knight: 4,
+}
+
+/**
+ * Picks the type of one spawn. The bands are read top-down, so an elite only
+ * appears from its own wave on and the plain goblin fills whatever is left.
+ * The orc keeps a band close to its old 18% share; the warrior and wizard take
+ * slices out of the old scout band, which keeps the lane crowded with bodies
+ * rather than sprinters.
+ */
+export function rollMonsterType(wave: number, roll: number): MonsterType {
+  if (wave >= ELITE_FROM_WAVE.undead_knight && roll < 0.06) return 'undead_knight'
+  if (wave >= ELITE_FROM_WAVE.goblin_wizard && roll < 0.14) return 'goblin_wizard'
+  if (wave >= 3 && roll < 0.3) return 'orc'
+  if (wave >= ELITE_FROM_WAVE.goblin_warrior && roll < 0.46) return 'goblin_warrior'
+  if (wave >= 2 && roll < 0.68) return 'scout'
+  return 'goblin'
+}
+
 /** Wave composition: crowd grows with the wave, boss every 5th. */
 export function buildWave(wave: number, rng: RNG): SpawnEntry[] {
   const boss = isBossWave(wave)
@@ -44,10 +71,7 @@ export function buildWave(wave: number, rng: RNG): SpawnEntry[] {
   const entries: SpawnEntry[] = []
   let t = SPAWN_INTRO
   for (let i = 0; i < count; i++) {
-    let type: MonsterType = 'goblin'
-    const roll = rng.next()
-    if (wave >= 3 && roll < 0.18) type = 'orc'
-    else if (wave >= 2 && roll < 0.58) type = 'scout'
+    const type = rollMonsterType(wave, rng.next())
     entries.push({ at: t, type, lane: rng.int(0, PATH_INFO.length - 1) })
     t += spawnGap(wave) * rng.range(0.72, 1.3)
   }

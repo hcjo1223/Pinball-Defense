@@ -25,17 +25,33 @@ export const GATE_DOTS = {
   cx: snap(225),
 }
 
-const GRASS = ['#142c1d', '#173322', '#112718', '#1a3826']
-const GRASS_LIGHT = ['#27492f', '#2d5236']
-const GRASS_DARK = ['#0b1a11']
-const PATH = ['#573c25', '#604530', '#4c3320']
-const PATH_LIGHT = ['#75543a', '#7f5d40']
-const GRAVEL = ['#6d6757', '#7d7664', '#59544a']
-const STONE = ['#2b3a63', '#324470', '#26324f']
-const STONE_DARK = '#151d33'
-const STONE_LIGHT = '#4a5f8f'
-const STONE_FACE = '#31426e'
-const IRON = '#0b1220'
+/**
+ * Bright arcade palette: saturated lawn green underfoot, terracotta dirt
+ * lanes with a dark brown pixel border, and neutral slate masonry so the
+ * castle reads as clean hardware against the colour. The old board was a
+ * night-time wood-and-blue-stone table; this one is a sunny tabletop.
+ */
+const GRASS = ['#3eb84d', '#3aad48', '#45c257', '#33a341']
+const GRASS_LIGHT = ['#63d96f', '#58cd68']
+const GRASS_DARK = ['#1f7a30']
+const GRASS_TUFT = '#2b8a3a'
+const FLOWERS = ['#f7fff2', '#ffe36e', '#ffd6e8']
+const PATH = ['#e88844', '#e07f3c', '#d67432']
+const PATH_LIGHT = ['#f5a45c', '#f0a058']
+const PATH_DARK = '#c4652a'
+/** The dark brown pixel rim that separates a dirt lane from the lawn. */
+const PATH_BORDER = ['#7a4520', '#6b3a1c']
+const GRAVEL = ['#8a4f22', '#7a4520', '#5c3315']
+const STONE = ['#5f6875', '#6b7480', '#525a66']
+const STONE_DARK = '#2b3138'
+const STONE_LIGHT = '#8b94a1'
+const STONE_FACE = '#5a626e'
+const STONE_SEAM = '#3a414c'
+const IRON = '#1c2027'
+const SLATE_FLOOR = '#4a525f'
+const SLATE_SEAM = '#2b3138'
+const SLATE_LIGHT = '#6f7885'
+const SLATE_RIVET = '#9aa4b2'
 
 interface Seg {
   ax: number
@@ -133,7 +149,7 @@ function brickRows(
       ctx.fillRect(rx, ry, BW, 1)
       ctx.fillRect(rx, ry, 1, BH)
       if (tone > 0.82) {
-        ctx.fillStyle = '#223052'
+        ctx.fillStyle = STONE_SEAM
         ctx.fillRect(rx + 2, ry + 2, 4, 1)
       }
     }
@@ -207,7 +223,7 @@ function stoneBand(
     // long blocks with mortar seams every three dots
     for (let s = 0; s < len; s += 3) {
       cell += 1
-      ctx.fillStyle = hash01(cell, seed, 9) > 0.55 ? '#3a4c7c' : '#2d3d66'
+      ctx.fillStyle = hash01(cell, seed, 9) > 0.55 ? '#69737f' : '#565f6b'
       for (let k = 0; k < 3 && s + k < len; k++) {
         const px = a.x + ux * (s + k)
         const py = a.y + uy * (s + k)
@@ -228,11 +244,11 @@ function stoneBand(
     for (let s = 0; s <= len; s += 1) {
       const px = a.x + ux * s
       const py = a.y + uy * s
-      ctx.fillStyle = '#7f9bd6'
+      ctx.fillStyle = '#b9c2cf'
       ctx.fillRect(Math.round(px + nx * (half - 0.4)), Math.round(py + ny * (half - 0.4)), 1, 1)
-      ctx.fillStyle = '#5a76b4'
+      ctx.fillStyle = '#8b94a1'
       ctx.fillRect(Math.round(px + nx * (half - 1.4)), Math.round(py + ny * (half - 1.4)), 1, 1)
-      ctx.fillStyle = '#161f36'
+      ctx.fillStyle = '#191d23'
       ctx.fillRect(Math.round(px - nx * (half + 0.4)), Math.round(py - ny * (half + 0.4)), 1, 1)
     }
   }
@@ -263,11 +279,15 @@ function paintTile(ctx: CanvasRenderingContext2D, tx: number, ty: number): void 
       const half = laneHalfWidth(gy)
       const edge = half + LANE_EDGE_PAD
       if (d <= half - 1.5) {
-        ctx.fillStyle = noise > 0.9 ? pick(PATH_LIGHT, noise) : pick(PATH, noise * 1.7)
-      } else if (d <= half) {
-        ctx.fillStyle = noise > 0.55 ? GRAVEL[0] : PATH[2]
+        // packed terracotta dirt: bright grains, darker clumps, a few pale specs
+        ctx.fillStyle =
+          noise > 0.9 ? pick(PATH_LIGHT, noise) : noise < 0.06 ? PATH_DARK : pick(PATH, noise * 1.7)
+      } else if (d <= half + 0.6) {
+        // the dark brown pixel rim that outlines every lane
+        ctx.fillStyle = pick(PATH_BORDER, noise)
       } else if (d <= edge) {
-        ctx.fillStyle = noise > 0.35 ? pick(GRAVEL, noise) : pick(GRASS, noise)
+        // the lawn grows right up to the rim
+        ctx.fillStyle = noise > 0.62 ? pick(GRASS_LIGHT, noise) : pick(GRASS, noise * 1.7)
       } else if (noise > 0.94) {
         ctx.fillStyle = pick(GRASS_LIGHT, noise * 2.3)
       } else if (noise < 0.06) {
@@ -279,20 +299,33 @@ function paintTile(ctx: CanvasRenderingContext2D, tx: number, ty: number): void 
     }
   }
 
-  // per-tile decoration: grass tufts, pebbles, the odd flower
+  // per-tile decoration: sunny lawn tufts, the odd flower, pebbles on the dirt
   const deco = hash01(tx, ty, 11)
-  const cx = ox + 4 + Math.floor(hash01(tx, ty, 13) * 8)
-  const cy = oy + 4 + Math.floor(hash01(tx, ty, 17) * 8)
+  const cx = ox + 3 + Math.floor(hash01(tx, ty, 13) * 10)
+  const cy = oy + 4 + Math.floor(hash01(tx, ty, 17) * 9)
   const near = laneDistance(cx, cy)
-  if (deco > 0.86 && near > laneHalfWidth(cy) + LANE_EDGE_PAD + 2) {
-    ctx.fillStyle = '#2f6a41'
+  const rim = laneHalfWidth(cy) + LANE_EDGE_PAD
+  if (deco > 0.8 && near > rim + 2) {
+    // grass tuft: three blades with a bright tip
+    ctx.fillStyle = GRASS_TUFT
     ctx.fillRect(cx, cy, 1, 3)
     ctx.fillRect(cx - 1, cy + 1, 1, 2)
     ctx.fillRect(cx + 1, cy + 1, 1, 2)
-    ctx.fillStyle = '#8fb7ff'
-    if (deco > 0.965) ctx.fillRect(cx, cy - 1, 1, 1)
-  } else if (deco > 0.72 && deco <= 0.86 && near <= laneHalfWidth(cy) + LANE_EDGE_PAD) {
-    ctx.fillStyle = GRAVEL[1]
+    ctx.fillStyle = '#8fe89a'
+    ctx.fillRect(cx, cy - 1, 1, 1)
+    ctx.fillRect(cx - 2, cy + 2, 1, 1)
+  } else if (deco > 0.68 && near > rim + 2) {
+    // a tiny field flower: coloured petals around a gold centre
+    ctx.fillStyle = pick(FLOWERS, deco * 5)
+    ctx.fillRect(cx, cy - 1, 1, 1)
+    ctx.fillRect(cx - 1, cy, 1, 1)
+    ctx.fillRect(cx + 1, cy, 1, 1)
+    ctx.fillRect(cx, cy + 1, 1, 1)
+    ctx.fillStyle = '#ffd166'
+    ctx.fillRect(cx, cy, 1, 1)
+  } else if (deco > 0.55 && deco <= 0.68 && near <= rim) {
+    // pebble on the dirt shoulder
+    ctx.fillStyle = hash01(cx, cy, 23) > 0.5 ? GRAVEL[0] : GRAVEL[2]
     ctx.fillRect(cx, cy, 2, 1)
     ctx.fillRect(cx, cy + 1, 1, 1)
   }
@@ -300,7 +333,7 @@ function paintTile(ctx: CanvasRenderingContext2D, tx: number, ty: number): void 
 
 // ------------------------------------------------------------- big pieces
 
-/** Wooden floor of the plunger lane (the shooter channel on the right). */
+/** Slate floor of the plunger lane (the shooter channel on the right). */
 function paintLaneFloor(ctx: CanvasRenderingContext2D): void {
   const x0 = snap(LANE.innerX + WALL_R)
   const x1 = snap(PLAY.right)
@@ -311,19 +344,26 @@ function paintLaneFloor(ctx: CanvasRenderingContext2D): void {
   ctx.beginPath()
   ctx.rect(x0, y0, x1 - x0, y1 - y0)
   ctx.clip()
+  // brushed slate panels with a raised left edge
   for (let x = x0 - 1; x < x1 + 1; x += 4) {
     const tone = hash01(x, 3, 13)
-    ctx.fillStyle = tone > 0.62 ? '#3a2417' : '#2f1c11'
+    ctx.fillStyle = tone > 0.62 ? SLATE_FLOOR : '#444c58'
     ctx.fillRect(x, y0, 4, y1 - y0)
-    ctx.fillStyle = '#1a0e07'
+    ctx.fillStyle = SLATE_SEAM
     ctx.fillRect(x, y0, 1, y1 - y0)
-    ctx.fillStyle = '#4e3321'
+    ctx.fillStyle = SLATE_LIGHT
     ctx.fillRect(x + 1, y0, 1, y1 - y0)
   }
-  ctx.fillStyle = 'rgba(10, 6, 4, 0.35)'
+  // horizontal seams and rivets, so the lane reads as a steel channel
+  ctx.fillStyle = 'rgba(20, 24, 30, 0.55)'
   for (let y = y0 + 5; y < y1; y += 11) ctx.fillRect(x0, y, x1 - x0, 1)
-  ctx.fillStyle = 'rgba(255, 200, 150, 0.05)'
+  ctx.fillStyle = 'rgba(220, 230, 245, 0.12)'
   for (let y = y0 + 9; y < y1; y += 11) ctx.fillRect(x0, y, x1 - x0, 1)
+  ctx.fillStyle = SLATE_RIVET
+  for (let y = y0 + 3; y < y1 - 2; y += 11) {
+    ctx.fillRect(x0 + 2, y, 1, 1)
+    ctx.fillRect(x1 - 3, y, 1, 1)
+  }
   ctx.restore()
 }
 
@@ -381,16 +421,16 @@ function paintWalls(ctx: CanvasRenderingContext2D): void {
   const gy1 = snap(LANE_GATE.ay)
   ctx.fillStyle = IRON
   fillDots(ctx, gx - 1, gy0 - 1, 5, gy1 - gy0 + 2)
-  ctx.fillStyle = '#4a2f1b'
+  ctx.fillStyle = '#2b3138'
   dotLine(ctx, gx, gy1 - 2, gx + 1, gy0 + 1, 2)
-  ctx.fillStyle = '#8a5c33'
+  ctx.fillStyle = '#8b94a1'
   dotLine(ctx, gx + 1, gy1 - 3, gx + 2, gy0 + 2, 1)
-  ctx.fillStyle = '#c78a4a'
+  ctx.fillStyle = '#c3cbd6'
   for (let y = gy1 - 4; y > gy0 + 2; y -= 4) fillDots(ctx, gx + 1, y, 1, 2)
   // hinge block
-  ctx.fillStyle = '#1b2740'
+  ctx.fillStyle = '#1c2027'
   fillDots(ctx, gx - 1, gy1 - 1, 5, 3)
-  ctx.fillStyle = '#8fa6d8'
+  ctx.fillStyle = '#c3cbd6'
   fillDots(ctx, gx + 1, gy1 - 1, 1, 1)
   // chevrons on the lane floor just under the mouth: the lane only fires outward
   ctx.fillStyle = '#e0a63c'
@@ -419,7 +459,7 @@ function paintGate(ctx: CanvasRenderingContext2D): void {
     ctx.fillRect(x0, top - 3, x1 - x0, bottom - top + 3)
     ctx.fillStyle = STONE_FACE
     ctx.fillRect(x0 + 1, top - 2, x1 - x0 - 2, bottom - top + 2)
-    ctx.fillStyle = '#6a86c0'
+    ctx.fillStyle = '#aab4c2'
     ctx.fillRect(x0 + 1, top - 2, x1 - x0 - 2, 1)
     ctx.fillStyle = STONE_DARK
     for (let y = top + 2; y < bottom; y += 4) ctx.fillRect(x0 + 1, y, x1 - x0 - 2, 1)
@@ -428,25 +468,25 @@ function paintGate(ctx: CanvasRenderingContext2D): void {
   // keystone over the arch of the gate
   ctx.fillStyle = STONE_DARK
   fillDots(ctx, GATE_DOTS.cx - 3, top - 4, 7, 4)
-  ctx.fillStyle = '#7f9bd6'
+  ctx.fillStyle = '#b9c2cf'
   fillDots(ctx, GATE_DOTS.cx - 2, top - 3, 5, 1)
 }
 
 /** Outer iron frame of the table. */
 function paintFrame(ctx: CanvasRenderingContext2D): void {
-  ctx.fillStyle = '#080d18'
+  ctx.fillStyle = '#14171d'
   ctx.fillRect(0, 0, DOT_W, 2)
   ctx.fillRect(0, DOT_H - 2, DOT_W, 2)
   ctx.fillRect(0, 0, 2, DOT_H)
   ctx.fillRect(DOT_W - 2, 0, 2, DOT_H)
 
-  ctx.fillStyle = '#1b2740'
+  ctx.fillStyle = '#2b3138'
   ctx.fillRect(2, 2, DOT_W - 4, 1)
   ctx.fillRect(2, DOT_H - 3, DOT_W - 4, 1)
   ctx.fillRect(2, 2, 1, DOT_H - 4)
   ctx.fillRect(DOT_W - 3, 2, 1, DOT_H - 4)
 
-  ctx.fillStyle = '#5c86c4'
+  ctx.fillStyle = '#9aa4b2'
   for (let y = 8; y < DOT_H - 6; y += 12) {
     ctx.fillRect(1, y, 1, 1)
     ctx.fillRect(DOT_W - 2, y, 1, 1)
@@ -478,22 +518,22 @@ export function drawSlot(
   const cx = Math.round(x)
   const cy = Math.round(y)
   const half = 9
-  ctx.fillStyle = occupied ? 'rgba(10, 18, 32, 0.55)' : 'rgba(10, 18, 32, 0.35)'
+  ctx.fillStyle = occupied ? 'rgba(30, 36, 44, 0.55)' : 'rgba(30, 36, 44, 0.35)'
   ctx.fillRect(cx - half, cy - half, half * 2, half * 2)
-  ctx.fillStyle = occupied ? '#2b3a63' : '#33456b'
+  ctx.fillStyle = occupied ? '#3a414c' : '#454d59'
   for (let i = -half; i <= half; i += 4) {
     ctx.fillRect(cx + i, cy - half, 2, 1)
     ctx.fillRect(cx + i, cy + half, 2, 1)
     ctx.fillRect(cx - half, cy + i, 1, 2)
     ctx.fillRect(cx + half, cy + i, 1, 2)
   }
-  ctx.fillStyle = '#5b7bb8'
+  ctx.fillStyle = '#8b94a1'
   ctx.fillRect(cx - half, cy - half, 1, 1)
   ctx.fillRect(cx + half, cy - half, 1, 1)
   ctx.fillRect(cx - half, cy + half, 1, 1)
   ctx.fillRect(cx + half, cy + half, 1, 1)
   if (!occupied) {
-    ctx.fillStyle = 'rgba(122, 170, 255, 0.35)'
+    ctx.fillStyle = 'rgba(190, 215, 240, 0.35)'
     strokeDots(ctx, cx - 4, cy - 4, 9, 9)
   }
 }

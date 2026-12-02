@@ -1,6 +1,13 @@
 import { samplePath } from './constants'
 
-export type MonsterType = 'goblin' | 'scout' | 'orc' | 'boss'
+export type MonsterType =
+  | 'goblin'
+  | 'scout'
+  | 'orc'
+  | 'boss'
+  | 'goblin_warrior'
+  | 'goblin_wizard'
+  | 'undead_knight'
 
 export interface MonsterStats {
   hp: number
@@ -15,12 +22,20 @@ export interface MonsterStats {
  * scout 74 → 50, orc 22 → 15, boss 15 → 10 px/s), so a monster takes long
  * enough to walk down its lane that the player can read the line and line up a
  * flipper shot instead of losing the gate to whatever slipped past.
+ *
+ * The three elites follow the same rule: the goblin warrior is a slightly
+ * slower, much tougher goblin; the wizard walks slowly behind the pack and
+ * buffs it; the undead knight is the heaviest walker on the board, slow enough
+ * to be a landmark and tough enough that a single shot will not clear it.
  */
 const BASE: Record<MonsterType, MonsterStats> = {
   goblin: { hp: 20, speed: 24, r: 13, damage: 4, score: 10 },
   scout: { hp: 12, speed: 50, r: 10, damage: 3, score: 14 },
   orc: { hp: 72, speed: 15, r: 19, damage: 9, score: 32 },
   boss: { hp: 420, speed: 10, r: 30, damage: 26, score: 160 },
+  goblin_warrior: { hp: 46, speed: 20, r: 15, damage: 7, score: 24 },
+  goblin_wizard: { hp: 34, speed: 17, r: 14, damage: 6, score: 28 },
+  undead_knight: { hp: 130, speed: 12, r: 20, damage: 13, score: 52 },
 }
 
 export const MONSTER_LABEL: Record<MonsterType, string> = {
@@ -28,7 +43,39 @@ export const MONSTER_LABEL: Record<MonsterType, string> = {
   scout: '정찰병',
   orc: '오크 브루트',
   boss: '브루트 킹',
+  goblin_warrior: '고블린 전사',
+  goblin_wizard: '고블린 위자드',
+  undead_knight: '언데드 기사',
 }
+
+/**
+ * How much of a hit's shove a monster actually takes: 0 = immovable, 1 = a
+ * plain goblin. The undead knight is plate armour on a dead frame, so it digs
+ * its heels in and keeps 50% of the knocking force.
+ */
+const KNOCKBACK_RESIST: Partial<Record<MonsterType, number>> = {
+  undead_knight: 0.5,
+}
+
+export function knockbackResist(type: MonsterType): number {
+  return KNOCKBACK_RESIST[type] ?? 1
+}
+
+/**
+ * The wizard's aura: every `WIZARD_CAST_INTERVAL` seconds it plants a ring of
+ * magic on the ground and nearby allies walk faster for a short while.
+ */
+export const WIZARD_CAST_INTERVAL = 2.6
+/** How long the cast ring stays lit (renderer reads `castAnim`). */
+export const WIZARD_CAST_ANIM = 0.55
+/** Reach of the aura, in logical units. */
+export const WIZARD_AURA_RADIUS = 110
+/** Speed multiplier allies get inside the aura. */
+export const WIZARD_BUFF_SPEED = 1.22
+/** How long the speed buff lasts after the cast. */
+export const WIZARD_BUFF_TIME = 2.4
+/** First cast a little after the wizard steps out of the portal. */
+export const WIZARD_FIRST_CAST = 1.2
 
 /**
  * Wave scaling: HP grows faster than speed so waves get tense, not unfair.
@@ -75,6 +122,12 @@ export interface Monster {
   stun: number
   alive: boolean
   wobble: number
+  /** Wizard only: seconds until the next aura cast. */
+  castT: number
+  /** Wizard only: seconds the cast pose/ring stays lit. */
+  castAnim: number
+  /** Seconds of wizard speed buff left on this monster. */
+  buffT: number
 }
 
 let nextMonsterId = 1
@@ -106,6 +159,9 @@ export function createMonster(type: MonsterType, lane: number, wave: number, sta
     stun: 0,
     alive: true,
     wobble: Math.random() * Math.PI * 2,
+    castT: type === 'goblin_wizard' ? WIZARD_FIRST_CAST : 0,
+    castAnim: 0,
+    buffT: 0,
   }
 }
 
