@@ -94,6 +94,64 @@ describe('rollUpgrades', () => {
   })
 })
 
+describe('gate repair availability', () => {
+  const card = () => upgradeById('gate_repair')!
+
+  it('stays out of the draft while the gate has lost less than 15 HP', () => {
+    const { world, state } = fresh()
+    expect(world.gate.hp).toBe(world.gate.maxHp)
+    expect(isAvailable(card(), world, state)).toBe(false)
+    world.gate.hp = world.gate.maxHp - 14
+    expect(isAvailable(card(), world, state)).toBe(false)
+    // 15 HP of damage is the threshold: from here the card can help.
+    world.gate.hp = world.gate.maxHp - 15
+    expect(isAvailable(card(), world, state)).toBe(true)
+    world.gate.hp = 20
+    expect(isAvailable(card(), world, state)).toBe(true)
+  })
+
+  it('never wastes a full-health draft slot on it', () => {
+    const { world, state, rng } = fresh()
+    const offers = rollUpgrades(world, state, rng, 99)
+    expect(offers.some((offer) => offer.id === 'gate_repair')).toBe(false)
+
+    world.gate.hp = 60
+    const chipped = rollUpgrades(world, state, rng, 99)
+    expect(chipped.some((offer) => offer.id === 'gate_repair')).toBe(true)
+  })
+})
+
+describe('machine card weights', () => {
+  const weight = (id: string) => upgradeById(id)!.weight
+
+  it('makes install and upgrade cards heavier so the field fills up', () => {
+    expect(weight('install_bumper')).toBe(10)
+    expect(weight('install_coil')).toBe(9)
+    expect(weight('install_furnace')).toBe(9)
+    expect(weight('install_accelerator')).toBe(9)
+    expect(weight('upgrade_bumper')).toBe(10)
+    expect(weight('upgrade_coil')).toBe(9)
+    expect(weight('upgrade_furnace')).toBe(9)
+    expect(weight('upgrade_accelerator')).toBe(9)
+
+    // Raised from 8/7 (install) and 7/6 (upgrade): every machine card is now
+    // drawn more often than it used to be.
+    const OLD: Record<string, number> = {
+      install_bumper: 8,
+      install_coil: 7,
+      install_furnace: 7,
+      install_accelerator: 7,
+      upgrade_bumper: 7,
+      upgrade_coil: 6,
+      upgrade_furnace: 6,
+      upgrade_accelerator: 6,
+    }
+    for (const [id, before] of Object.entries(OLD)) {
+      expect(weight(id), `${id} weight`).toBeGreaterThan(before)
+    }
+  })
+})
+
 describe('applyUpgrade', () => {
   it('stacks and applies damage upgrades', () => {
     const { world, state } = fresh()

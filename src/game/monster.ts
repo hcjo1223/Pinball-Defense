@@ -30,10 +30,15 @@ export const MONSTER_LABEL: Record<MonsterType, string> = {
   boss: '브루트 킹',
 }
 
-/** Wave scaling: HP grows faster than speed so waves get tense, not unfair. */
+/**
+ * Wave scaling: HP grows faster than speed so waves get tense, not unfair.
+ * The HP ramp is 0.17 -> 0.13 per wave in the balance pack: by wave 5 it is
+ * 1.52x instead of 1.68x base HP, so the raised ball damage keeps pace with
+ * the pack instead of falling behind it.
+ */
 export function monsterStats(type: MonsterType, wave: number): MonsterStats {
   const base = BASE[type]
-  const hpScale = 1 + Math.max(0, wave - 1) * 0.17
+  const hpScale = 1 + Math.max(0, wave - 1) * 0.13
   // Kept gentler than the HP ramp: the walk should stay readable, so the late
   // waves pressure the gate with numbers and toughness rather than a stampede.
   const speedScale = 1 + Math.max(0, wave - 1) * 0.02

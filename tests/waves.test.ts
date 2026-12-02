@@ -67,19 +67,28 @@ describe('buildWave', () => {
 })
 
 describe('spawn pacing', () => {
-  it('is 1.2x the old release rate', () => {
-    expect(SPAWN_RATE).toBe(1.2)
+  it('releases monsters 15% slower than the base pacing', () => {
+    expect(SPAWN_RATE).toBe(0.85)
     for (const wave of [1, 3, 7, 12]) {
       const base = Math.max(SPAWN_GAP_MIN, SPAWN_GAP_BASE - wave * SPAWN_GAP_PER_WAVE)
-      // gap cut to 1/1.2 = 0.833x, i.e. monsters arrive 20% more often
+      // gap stretched to 1/0.85 = 1.176x, i.e. monsters arrive 15% less often
       expect(spawnGap(wave)).toBeCloseTo(base / SPAWN_RATE, 6)
-      expect(spawnGap(wave) / base).toBeCloseTo(0.8333, 3)
+      expect(spawnGap(wave) / base).toBeCloseTo(1.1765, 3)
     }
-    // the floor is tightened by the same factor
+    // the floor is stretched by the same factor
     expect(spawnGap(60)).toBeCloseTo(SPAWN_GAP_MIN / SPAWN_RATE, 6)
   })
 
-  it('keeps the intro grace and shrinks every gap of a built wave', () => {
+  it('gives the early waves a relaxed, readable tempo', () => {
+    // Wave 1 ~1.30 s, wave 5 ~1.09 s, and even the late-wave floor ~0.47 s:
+    // 1.41x the gap of the 1.2 pass, enough to aim a shot between packs.
+    expect(spawnGap(1)).toBeCloseTo(1.3, 2)
+    expect(spawnGap(5)).toBeCloseTo(1.09, 2)
+    expect(spawnGap(60)).toBeCloseTo(0.4706, 3)
+    expect(spawnGap(1) * SPAWN_RATE).toBeCloseTo(SPAWN_GAP_BASE - SPAWN_GAP_PER_WAVE, 6)
+  })
+
+  it('keeps the intro grace and stretches every gap of a built wave', () => {
     const wave = 8
     const entries = buildWave(wave, new RNG(4242))
     expect(entries[0].at).toBe(SPAWN_INTRO)
@@ -87,23 +96,26 @@ describe('spawn pacing', () => {
     const gap = spawnGap(wave)
     const gaps: number[] = []
     for (let i = 1; i < entries.length; i++) gaps.push(entries[i].at - entries[i - 1].at)
-    // every gap sits inside the 0.72..1.3 jitter window around the fast gap
+    // every gap sits inside the 0.72..1.3 jitter window around the relaxed gap
     for (const g of gaps) {
       expect(g).toBeLessThanOrEqual(gap * 1.3 + 1e-6)
       expect(g).toBeGreaterThanOrEqual(gap * 0.72 - 1e-6)
     }
     const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length
     expect(mean).toBeCloseTo(gap * 1.01, 1)
-    // 20% more monsters per second than the same wave at the old pacing
-    expect(mean * SPAWN_RATE).toBeGreaterThan(gap)
+    // fewer monsters per second than the base pacing (SPAWN_RATE < 1)
+    expect(mean * SPAWN_RATE).toBeLessThan(gap)
   })
 
-  it('finishes the queue sooner than the old pacing did', () => {
+  it('takes longer to empty the queue than the old 1.2x pacing', () => {
     const entries = buildWave(10, new RNG(77))
     const span = entries[entries.length - 1].at - entries[0].at
-    const oldGap = Math.max(SPAWN_GAP_MIN, SPAWN_GAP_BASE - 10 * SPAWN_GAP_PER_WAVE)
-    // worst case: every gap at the top of the jitter window
-    expect(span).toBeLessThan((entries.length - 1) * oldGap * (1.3 / SPAWN_RATE) + 1e-6)
+    const oldGap = Math.max(SPAWN_GAP_MIN, SPAWN_GAP_BASE - 10 * SPAWN_GAP_PER_WAVE) / 1.2
+    const newGap = spawnGap(10)
+    // roughly 41% more seconds between the first and last spawn of the pack
+    expect(newGap / oldGap).toBeCloseTo(1.4118, 3)
+    expect(span).toBeGreaterThan((entries.length - 1) * newGap * 0.72 - 1e-6)
+    expect(span).toBeLessThan((entries.length - 1) * newGap * 1.3 + 1e-6)
   })
 })
 

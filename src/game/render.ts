@@ -736,7 +736,9 @@ export class Renderer {
     const cx = Math.round(DOT_W / 2)
     const cy = 186
     const w = 168
-    const h = 22
+    const repair = game.bossClearRepair
+    // The boss-clear repair line gets its own row under the victory bar.
+    const h = repair > 0 ? 40 : 22
     const x0 = cx - Math.round(w / 2)
     const y0 = cy - 15
     const text = `WAVE ${game.wave} CLEAR!`
@@ -766,6 +768,15 @@ export class Renderer {
     p.fillRect(barX, cy + 4, barW, 3)
     p.fillStyle = '#5ee7ff'
     p.fillRect(barX, cy + 4, Math.max(1, Math.round(barW * left)), 3)
+
+    // boss wave only: the gate the pack was hitting gets patched up
+    if (repair > 0) {
+      p.font = '8px "Galmuri11", "DungGeunMo", monospace'
+      p.fillStyle = 'rgba(5, 7, 15, 0.9)'
+      p.fillText(`+${repair} 성문 회복`, cx + 1, cy + 22)
+      p.fillStyle = '#8dff9a'
+      p.fillText(`+${repair} 성문 회복`, cx, cy + 21)
+    }
     p.textAlign = 'left'
   }
 

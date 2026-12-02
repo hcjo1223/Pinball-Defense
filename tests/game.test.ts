@@ -177,6 +177,52 @@ describe('Game state machine', () => {
   })
 })
 
+describe('boss wave clear repair', () => {
+  /** Clears whatever wave `game` is on by emptying its queue and field. */
+  function clearAs(game: Game, wave: number, gateHp: number): void {
+    game.wave = wave
+    game.world.wave = wave
+    game.world.gate.hp = gateHp
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.update(1 / 60)
+  }
+
+  it('patches the gate by 15 HP when a boss wave is cleared', () => {
+    const game = started(77)
+    clearAs(game, 5, 55)
+    expect(game.phase).toBe('playing')
+    expect(game.clearDelay).toBeGreaterThan(0)
+    expect(game.bossClearRepair).toBe(15)
+    expect(game.world.gate.hp).toBe(70)
+    const events = game.drainEvents()
+    expect(events.some((e) => e.type === 'waveClear' && e.value === 5)).toBe(true)
+    expect(events.some((e) => e.type === 'bossRepair' && e.value === 15)).toBe(true)
+  })
+
+  it('repairs every boss wave, not just the first', () => {
+    const game = started(78)
+    clearAs(game, 10, 40)
+    expect(game.bossClearRepair).toBe(15)
+    expect(game.world.gate.hp).toBe(55)
+  })
+
+  it('leaves the gate alone on a normal wave', () => {
+    const game = started(79)
+    clearAs(game, 4, 55)
+    expect(game.bossClearRepair).toBe(0)
+    expect(game.world.gate.hp).toBe(55)
+    expect(game.drainEvents().some((e) => e.type === 'bossRepair')).toBe(false)
+  })
+
+  it('books only the HP the gate actually took', () => {
+    const game = started(80)
+    clearAs(game, 5, GATE_MAX_HP - 4)
+    expect(game.bossClearRepair).toBe(4)
+    expect(game.world.gate.hp).toBe(GATE_MAX_HP)
+  })
+})
+
 describe('a played wave', () => {
   /** A simple bot: flips when a ball is about to reach a flipper. */
   function bot(game: Game): void {

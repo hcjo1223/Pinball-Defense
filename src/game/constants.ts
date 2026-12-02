@@ -10,8 +10,12 @@ export const PLAY = { left: 20, right: 430, top: 34 }
 export const GRAVITY = 1500
 export const MAX_BALL_SPEED = 1270
 export const BALL_BASE_R = 8.5
-/** Slightly raised to offset the slower table the softer walls leave behind. */
-export const BALL_BASE_DAMAGE = 12
+/**
+ * Slightly raised to offset the slower table the softer walls leave behind, and
+ * raised again (12 -> 15) in the balance pack: one clean flipper shot should
+ * take out an early goblin without a second pass.
+ */
+export const BALL_BASE_DAMAGE = 15
 
 /**
  * Restitution of the board's static surfaces. Kept deliberately low: the ball
@@ -43,7 +47,15 @@ export const FLIPPER_SWING_BOUNCE = 0.28
 /** Castle gate sits at the bottom centre; monsters walk down into it. */
 export const GATE = { cx: 225, top: 736, bottom: 800, halfW: 45 }
 export const GATE_MAX_HP = 100
+/** Gate damage when the last permanent ball drains. */
 export const DRAIN_PENALTY = 2
+/**
+ * Gate damage for a permanent ball lost while another permanent ball is still
+ * on the field. Losing one ball of a multiball hurts, but not like a wipe.
+ */
+export const DRAIN_PENALTY_MULTIBALL = 1
+/** Gate HP restored automatically when a boss wave is cleared. */
+export const BOSS_CLEAR_REPAIR = 15
 export const RESPAWN_DELAY = 1.15
 /** Gap between the shots that top a multiball back up to its full count. */
 export const MULTIBALL_RESPAWN_DELAY = 0.7
@@ -52,12 +64,13 @@ export const MULTIBALL_RESPAWN_DELAY = 0.7
 export const SPAWN: Vec = { x: 225, y: 104 }
 
 /**
- * How much faster monsters are released into the field than the base pacing:
- * the gaps between spawns shrink to 1 / SPAWN_RATE of their old length, so a
- * wave empties its queue about 17% sooner while the walk speed (the PR #5
- * balance) stays exactly as it was.
+ * Monster release rate against the base pacing: the gap between spawns is
+ * 1 / SPAWN_RATE of the base gap. At 1.2 (the earlier pass) the queue emptied
+ * ~17% sooner and the field flooded; 0.85 stretches each gap to ~1.18x the
+ * base — about 1.41x the breathing room of 1.2 — so the player can line up a
+ * shot between packs. Walk speed (the PR #5 balance) is untouched.
  */
-export const SPAWN_RATE = 1.2
+export const SPAWN_RATE = 0.85
 
 /**
  * Every castle wall is a capsule of this radius, and the stone art is painted

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DRAIN_PENALTY,
+  DRAIN_PENALTY_MULTIBALL,
   FLIPPER_LEFT,
   GATE_MAX_HP,
   GRAVITY,
@@ -236,7 +237,9 @@ describe('drain and respawn', () => {
     ball.y = H + 100
     run(world, RESPAWN_DELAY + 0.2)
     expect(world.balls.length).toBe(1)
-    expect(world.gate.hp).toBe(GATE_MAX_HP)
+    // Losing one ball of a multiball still costs the gate, but only the
+    // reduced penalty: the player keeps a ball and the field stays alive.
+    expect(world.gate.hp).toBe(GATE_MAX_HP - DRAIN_PENALTY_MULTIBALL)
   })
 })
 
