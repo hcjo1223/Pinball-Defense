@@ -50,6 +50,25 @@ describe('iPhone safe area layout', () => {
     expect(rule('#stage')).toContain('* 16 / 9')
   })
 
+  it('forces a 54px top inset on phone-width screens', () => {
+    // a normal iPhone Safari tab reports env(safe-area-inset-top) as 0px, which
+    // used to leave the WAVE · 성문 · KILL bar and the tool rail under the island
+    const start = css.indexOf('@media (max-width: 600px)')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const block = css.slice(start, css.indexOf('\n}', start))
+    expect(block).toContain('--safe-top: max(env(safe-area-inset-top, 0px), 54px)')
+  })
+
+  it('pads the stage top by the forced inset and carries the HUD with it', () => {
+    expect(rule('#app')).toContain('padding: var(--safe-top)')
+    // the floor lives in --safe-top, so #app, --avail-h and the stage all move
+    expect(rule('#stage')).toContain('var(--avail-h)')
+    // both HUD rows hang off the stage's top edge, so the padding carries them down
+    expect(rule('.hud-top')).toContain('top: calc(var(--u) * 10)')
+    expect(rule('.hud-top')).toContain('left: calc(var(--u) * 10)')
+    expect(rule('.hud-tools')).toContain('top: calc(var(--u) * 55)')
+  })
+
   it('keeps the HUD, its rail and the touch surface on the same box', () => {
     // HUD and canvas both inset:0 inside the stage, so shifting the stage by the
     // safe area moves the whole top bar (WAVE · 성문 · KILL · tool rail) with it.

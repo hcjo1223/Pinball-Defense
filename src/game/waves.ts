@@ -1,4 +1,4 @@
-import { LANE_NAMES, PATH_INFO } from './constants'
+import { LANE_NAMES, PATH_INFO, SPAWN_RATE } from './constants'
 import type { MonsterType } from './monster'
 import type { RNG } from './rng'
 
@@ -12,6 +12,24 @@ export interface SpawnEntry {
 export const BOSS_INTERVAL = 5
 export const MAX_WAVE_MONSTERS = 40
 
+/** Base seconds between two spawns, tightened by the wave and by SPAWN_RATE. */
+export const SPAWN_GAP_BASE = 1.15
+/** How much each wave shaves off the gap before SPAWN_RATE is applied. */
+export const SPAWN_GAP_PER_WAVE = 0.045
+/** Floor of the base gap: from here on the pack is already a flood. */
+export const SPAWN_GAP_MIN = 0.4
+/** Seconds after the wave starts before the first monster steps out. */
+export const SPAWN_INTRO = 1.1
+
+/**
+ * Gap between the spawns of a wave, before the random jitter. The base pacing
+ * is divided by SPAWN_RATE (1.2), so spawns land 1/1.2 = 0.833x apart and the
+ * monsters pour out 1.2x faster.
+ */
+export function spawnGap(wave: number): number {
+  return Math.max(SPAWN_GAP_MIN, SPAWN_GAP_BASE - wave * SPAWN_GAP_PER_WAVE) / SPAWN_RATE
+}
+
 export function isBossWave(wave: number): boolean {
   return wave > 0 && wave % BOSS_INTERVAL === 0
 }
@@ -23,15 +41,14 @@ export function buildWave(wave: number, rng: RNG): SpawnEntry[] {
   if (boss) count = Math.max(4, Math.round(count * 0.55))
 
   const entries: SpawnEntry[] = []
-  let t = 1.1
+  let t = SPAWN_INTRO
   for (let i = 0; i < count; i++) {
     let type: MonsterType = 'goblin'
     const roll = rng.next()
     if (wave >= 3 && roll < 0.18) type = 'orc'
     else if (wave >= 2 && roll < 0.58) type = 'scout'
     entries.push({ at: t, type, lane: rng.int(0, PATH_INFO.length - 1) })
-    const gap = Math.max(0.4, 1.15 - wave * 0.045)
-    t += gap * rng.range(0.72, 1.3)
+    t += spawnGap(wave) * rng.range(0.72, 1.3)
   }
 
   if (boss) {

@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { Game } from '../src/game/game'
+import { Game, WAVE_CLEAR_DELAY } from '../src/game/game'
 import { GATE_MAX_HP } from '../src/game/constants'
 
 function started(seed = 1234): Game {
   const game = new Game(seed)
   game.start()
   return game
+}
+
+/** Kills the wave off and waits out the victory beat, so the draft is open. */
+function clearWave(game: Game): void {
+  game.world.spawnQueue = []
+  game.world.monsters = []
+  game.update(1 / 60)
+  for (let t = 0; t < WAVE_CLEAR_DELAY + 0.05; t += 1 / 60) game.update(1 / 60)
 }
 
 describe('Game state machine', () => {
@@ -52,22 +60,64 @@ describe('Game state machine', () => {
     expect(game.world.monsters.length).toBeGreaterThan(0)
   })
 
-  it('offers three upgrade cards when a wave is cleared', () => {
+  it('offers three upgrade cards one second after a wave is cleared', () => {
+    const game = started()
+    clearWave(game)
+    expect(game.phase).toBe('upgrade')
+    expect(game.offers.length).toBe(3)
+  })
+
+  it('keeps the table playing for a second after the last monster dies', () => {
     const game = started()
     game.world.spawnQueue = []
     game.world.monsters = []
     game.update(1 / 60)
+    // not cut off mid-flight: still playing, with the victory beat running
+    expect(game.phase).toBe('playing')
+    expect(game.clearDelay).toBeGreaterThan(WAVE_CLEAR_DELAY - 0.05)
+    expect(game.clearDelay).toBeLessThanOrEqual(WAVE_CLEAR_DELAY)
+    // the clear is announced at the kill, not when the draft finally opens
+    expect(game.drainEvents().some((e) => e.type === 'waveClear' && e.value === 1)).toBe(true)
+
+    const ball = game.world.balls[0] ?? game.world.launchBall()
+    const y0 = ball.y
+    game.update(0.2)
+    expect(ball.y).not.toBe(y0)
+    expect(game.clearDelay).toBeCloseTo(WAVE_CLEAR_DELAY - 0.2, 1)
+  })
+
+  it('opens the draft exactly one second after the clear, not before', () => {
+    const game = started()
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.update(1 / 60)
+
+    // 0.9s in: still the victory beat
+    for (let t = 0; t < 0.85; t += 1 / 60) game.update(1 / 60)
+    expect(game.phase).toBe('playing')
+
+    // past 1.0s: the cards are up and the phase has moved on
+    for (let t = 0; t < 0.25; t += 1 / 60) game.update(1 / 60)
     expect(game.phase).toBe('upgrade')
-    expect(game.offers.length).toBe(3)
-    const events = game.drainEvents()
-    expect(events.some((e) => e.type === 'waveClear')).toBe(true)
+    expect(game.clearDelay).toBe(0)
+  })
+
+  it('drops the victory beat when the gate falls during it', () => {
+    const game = started()
+    clearWave(game)
+    expect(game.phase).toBe('upgrade')
+    game.chooseUpgrade(game.offers[0].id)
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.update(1 / 60)
+    game.world.gate.hp = 0
+    game.update(1 / 60)
+    expect(game.phase).toBe('gameover')
   })
 
   it('applies the chosen card and starts the next wave', () => {
     const game = started()
-    game.world.spawnQueue = []
-    game.world.monsters = []
-    game.update(1 / 60)
+    clearWave(game)
     const picked = game.offers[0].id
     const card = game.chooseUpgrade(picked)
     expect(card).not.toBeNull()
@@ -80,9 +130,7 @@ describe('Game state machine', () => {
 
   it('ignores unknown upgrade ids', () => {
     const game = started()
-    game.world.spawnQueue = []
-    game.world.monsters = []
-    game.update(1 / 60)
+    clearWave(game)
     expect(game.chooseUpgrade('nope')).toBeNull()
     expect(game.phase).toBe('upgrade')
     expect(game.wave).toBe(1)
@@ -152,6 +200,28 @@ describe('a played wave', () => {
       game.setFlipper(side, press)
     }
   }
+
+  it('gives the table a one-second victory beat before the draft in real play', () => {
+    const game = started(424242)
+    let clearAt = -1
+    let upgradeAt = -1
+    for (let frames = 0; frames < 60 * 75 && game.phase !== 'gameover'; frames++) {
+      bot(game)
+      game.update(1 / 60)
+      for (const event of game.drainEvents()) {
+        if (event.type === 'waveClear') clearAt = game.runTime
+      }
+      if (game.phase === 'upgrade') {
+        upgradeAt = game.runTime
+        break
+      }
+    }
+    expect(game.phase).toBe('upgrade')
+    expect(clearAt).toBeGreaterThan(0)
+    // announced at the last kill, drafted one second later (± one frame)
+    expect(upgradeAt - clearAt).toBeGreaterThan(0.97)
+    expect(upgradeAt - clearAt).toBeLessThan(1.08)
+  })
 
   it('clears wave 1 with a bot and reaches the reward draft', () => {
     const game = started(424242)

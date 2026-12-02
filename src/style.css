@@ -34,6 +34,8 @@
    * iPhone notch / Dynamic Island / home indicator. `viewport-fit=cover` in
    * index.html makes these real insets instead of 0; where the browser has no
    * safe areas (desktop) they fall back to 0 and the layout is untouched.
+   * Phone-width screens then raise the top inset to a 54px floor below, since
+   * a normal iPhone Safari tab reports 0px there.
    * `--vh` is the usable viewport height: 100dvh where it is supported, since
    * only dvh shrinks when Safari's toolbars appear (100vh would run the board
    * under the status bar).
@@ -50,6 +52,20 @@
 @supports (height: 100dvh) {
   :root {
     --vh: 100dvh;
+  }
+}
+
+/*
+ * On a phone the top inset cannot be trusted. A normal iPhone Safari tab (and
+ * most in-app webviews) reports env(safe-area-inset-top) as 0px, so the old
+ * fallback of 0 slid the stage, and with it the WAVE · 성문 · KILL bar and the
+ * ♪ ❚❚ NUDGE rail, up under the Dynamic Island and the status bar. Phone-width
+ * screens therefore get a floor of 54px — the island is ~54px tall on the
+ * 14/15/16 Pro — while every larger surface keeps the browser's own insets.
+ */
+@media (max-width: 600px) {
+  :root {
+    --safe-top: max(env(safe-area-inset-top, 0px), 54px);
   }
 }
 
