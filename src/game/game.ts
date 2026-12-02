@@ -28,6 +28,8 @@ export class Game {
   events: GameEvent[] = []
   bestScore = 0
   runTime = 0
+  /** Seconds of brief simulation freeze left (impact hitstop). Cosmetic only. */
+  hitstop = 0
 
   private rng: RNG
   private accumulator = 0
@@ -48,6 +50,7 @@ export class Game {
     this.events = []
     this.accumulator = 0
     this.runTime = 0
+    this.hitstop = 0
     this.wave = 1
     this.world.beginWave(1)
     this.world.launchBall()
@@ -96,6 +99,15 @@ export class Game {
   update(dt: number): void {
     if (this.phase !== 'playing') return
     this.runTime += dt
+
+    // Hitstop: a boss kill or a very fast ball impact freezes the simulation
+    // for a few frames so the hit lands. Events already queued still surface.
+    if (this.hitstop > 0) {
+      this.hitstop = Math.max(0, this.hitstop - dt)
+      this.events.push(...this.world.drainEvents())
+      return
+    }
+
     this.accumulator += Math.min(dt, 0.1)
 
     let steps = 0
@@ -106,7 +118,9 @@ export class Game {
     }
     if (steps === 12) this.accumulator = 0
 
-    this.events.push(...this.world.drainEvents())
+    const fresh = this.world.drainEvents()
+    this.events.push(...fresh)
+    this.applyHitstop(fresh)
 
     if (this.world.gate.hp <= 0) {
       this.phase = 'gameover'
@@ -116,6 +130,27 @@ export class Game {
     }
 
     if (this.world.isWaveCleared()) this.openUpgradeDraft()
+  }
+
+  /** Boss kills stop the table for 70 ms; huge ball hits for a couple frames. */
+  private applyHitstop(events: GameEvent[]): void {
+    for (const event of events) {
+      if (event.type === 'kill' && event.value === 1) {
+        this.hitstop = Math.max(this.hitstop, 0.07)
+        return
+      }
+      if (event.type === 'hit' && this.fastestBallSpeed() > 1180) {
+        this.hitstop = Math.max(this.hitstop, 0.03)
+      }
+    }
+  }
+
+  private fastestBallSpeed(): number {
+    let speed = 0
+    for (const ball of this.world.balls) {
+      speed = Math.max(speed, Math.hypot(ball.vx, ball.vy))
+    }
+    return speed
   }
 
   private openUpgradeDraft(): void {

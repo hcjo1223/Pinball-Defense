@@ -1,13 +1,16 @@
 # 🏰 Ballwark: Pinball Siege
 
 ![인게임 미리보기](docs/preview.png)
+![전투 이펙트 미리보기](docs/preview-effects.png)
 
-핀볼 × 뱀서라이크 × 타워 디펜스. 공 하나로 성문을 지키는 세로형 아케이드 웹 게임 MVP입니다.
+핀볼 × 뱀서라이크 × 타워 디펜스. 공 하나로 성문을 지키는 세로형 아케이드 웹 게임입니다.
 순수 TypeScript + HTML5 Canvas로 만들었고(런타임 의존성 0), 효과음은 Web Audio API로 실시간 합성합니다.
+모든 그래픽은 외부 이미지 없이 **문자열 도트 맵으로 그리는 프로시저럴 픽셀 아트**입니다.
 
 - 무대: 450 × 800 논리 해상도(9:16), PC에서는 중앙 정렬, 모바일에서는 화면에 꽉 차게 렌더링
+- 픽셀 파이프라인: 225 × 400 오프스크린 도트 캔버스 → 정수배 최근접 업스케일(`image-rendering: pixelated`)
 - 조작: PC 키보드 + 모바일 멀티터치 동시 지원
-- 테스트: Vitest 85개 (물리·충돌·웨이브·업그레이드·게임 루프·UI·렌더러 스모크)
+- 테스트: Vitest 111개 (물리·충돌·웨이브·업그레이드·게임 루프·UI·렌더러·픽셀 파이프라인)
 
 ---
 
@@ -116,11 +119,31 @@ src/
     upgrades.ts         업그레이드 카드 풀·가중치 추첨·적용
     geometry.ts         원-선분, 원-원 충돌 등 기하 유틸
     rng.ts              시드 기반 난수(재현 가능한 테스트용)
-    render.ts           캔버스 렌더러(정적 배경 캐시 + 동적 레이어)
+    render.ts           도트 렌더러(225×400 오프스크린 → 정수배 업스케일, 정적 배경 캐시 + 동적 레이어)
+    color.ts            색 혼합 유틸(플리퍼 발광 등)
     ui.ts               HUD 동기화와 오버레이 화면
     audio.ts            Web Audio 합성 효과음
-tests/                  geometry / flipper / waves / physics / upgrades / game / ui / render
+  render/
+    pixels.ts           도트 격자 유틸(snap·도트 사각형·브레젠험 라인·도트 원·해시 노이즈)
+    PixelSpriteFactory.ts  문자열 도트 맵 + 팔레트 키 → 오프스크린 스프라이트, flipX·팔레트 스왑 캐싱
+    SpriteSheet.ts      프레임 시트(fps·hold·루프)와 정수 좌표 blit
+    sprites.ts          몬스터 4종·보스·공·머신·화염·차원문 도트 맵과 팔레트
+    tiles.ts            16×16 도트 지형 타일(잔디·흙길·자갈 경계), 성벽/성문 아치, 가이드 레일, 머신 슬롯
+tests/                  geometry / flipper / waves / physics / upgrades / game / ui / render / pixel
 ```
+
+### 픽셀 아트 파이프라인
+
+1. 게임은 지금도 450 × 800 논리 좌표로 시뮬레이션합니다(물리 수치·충돌 판정 불변).
+2. 렌더러는 225 × 400 `pixelCanvas`에 그립니다. 그리기 직전 좌표·크기는 `snap(v) = Math.round(v / 2)`로
+   도트 격자에 스냅되므로 반 픽셀에 걸친 도형이 생기지 않습니다.
+3. 완성된 도트 캔버스를 디스플레이 캔버스(도트의 정수배)에 `imageSmoothingEnabled = false`로 확대하고,
+   CSS에도 `image-rendering: pixelated`를 걸어 모바일 배율에서도 각진 픽셀을 유지합니다.
+4. 스프라이트는 `PixelSpriteFactory`가 문자열 도트 맵(`['..11..', ...]`)과 팔레트(`{ '1': '#...' }`)로
+   런타임에 생성하고, 같은 키는 캐시합니다. `flipX`(좌우 반전)와 팔레트 스왑(피격 흰색 플래시, 공 원소별
+   은/화염/번개/분열)은 별도 캐시 항목으로 관리합니다.
+5. 배경(지형·성벽·레일)은 한 번만 그려 캐시하고, 성문 손상 3단계·횃불·차원문·머신·몬스터·공·파티클은
+   매 프레임 그립니다. 화면 흔들림도 도트 정수 단위(최대 2도트)로만 움직입니다.
 
 시뮬레이션은 DOM을 전혀 건드리지 않아 Node에서 헤드리스로 돌릴 수 있고, 그래서 물리·웨이브·보상 로직을 단위 테스트로 검증합니다.
 
@@ -131,7 +154,7 @@ tests/                  geometry / flipper / waves / physics / upgrades / game /
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5173
-npm test         # Vitest 85개
+npm test         # Vitest 111개
 npm run build    # tsc --noEmit && vite build → dist/
 npm run preview  # 빌드 결과 미리보기
 ```
