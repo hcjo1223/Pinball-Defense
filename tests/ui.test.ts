@@ -98,11 +98,24 @@ describe('UI', () => {
     const handlers = makeHandlers()
     const ui = new UI(handlers)
     ui.setMuted(true)
-    expect(document.getElementById('btn-mute')!.textContent).toBe('🔇')
-    document.getElementById('btn-mute')!.click()
+    const mute = document.getElementById('btn-mute')!
+    expect(mute.classList.contains('is-off')).toBe(true)
+    expect(mute.getAttribute('aria-pressed')).toBe('true')
+    ui.setMuted(false)
+    expect(mute.classList.contains('is-off')).toBe(false)
+    mute.click()
     expect(handlers.onToggleMute).toHaveBeenCalled()
     document.getElementById('btn-pause')!.click()
     expect(handlers.onTogglePause).toHaveBeenCalled()
+  })
+
+  it('keeps mute, pause and nudge in the top tool rail, clear of the flippers', () => {
+    const rail = document.getElementById('hud-tools')!
+    for (const id of ['btn-mute', 'btn-pause', 'btn-nudge']) {
+      expect(rail.contains(document.getElementById(id)), `${id} in the rail`).toBe(true)
+    }
+    // the old bottom-left button row is gone: the board bottom is thumb-only
+    expect(document.querySelector('.hud-btns')).toBeNull()
   })
 
   it('lists owned synergies and gate state', () => {

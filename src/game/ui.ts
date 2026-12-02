@@ -44,6 +44,7 @@ export class UI {
   private nudgeState = el<HTMLElement>('nudge-state')
   private pauseBtn = el<HTMLButtonElement>('btn-pause')
   private muteBtn = el<HTMLButtonElement>('btn-mute')
+  private tools = el<HTMLDivElement>('hud-tools')
   private toastEl = el<HTMLDivElement>('hud-toast')
 
   private overlayKey = ''
@@ -52,6 +53,10 @@ export class UI {
 
   constructor(handlers: UIHandlers) {
     this.handlers = handlers
+    // The top tool rail sits over the board: keep every tap on it out of the
+    // canvas' flipper handlers.
+    this.tools.addEventListener('pointerdown', (e) => e.stopPropagation())
+    this.tools.addEventListener('click', (e) => e.stopPropagation())
     this.pauseBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       this.handlers.onTogglePause()
@@ -81,7 +86,9 @@ export class UI {
   }
 
   setMuted(muted: boolean): void {
-    this.muteBtn.textContent = muted ? '🔇' : '🔊'
+    this.muteBtn.classList.toggle('is-off', muted)
+    this.muteBtn.setAttribute('aria-label', muted ? '효과음 켜기' : '효과음 끄기')
+    this.muteBtn.setAttribute('aria-pressed', String(muted))
   }
 
   toast(text: string, ms = 1300): void {
@@ -178,7 +185,7 @@ export class UI {
           <div><kbd>A · Z · ←</kbd><span>왼쪽 플리퍼</span></div>
           <div><kbd>D · / · →</kbd><span>오른쪽 플리퍼</span></div>
           <div><kbd>SPACE</kbd><span>테이블 흔들기 (Nudge, 쿨타임)</span></div>
-          <div><kbd>터치</kbd><span>화면 좌/우 = 플리퍼, NUDGE 버튼</span></div>
+          <div><kbd>터치</kbd><span>화면 좌/우 = 플리퍼, 상단 NUDGE 버튼</span></div>
         </div>
         ${best}
         <button class="btn" type="button" data-action="start">게임 시작</button>

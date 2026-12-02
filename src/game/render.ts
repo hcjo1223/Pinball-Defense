@@ -534,7 +534,9 @@ export class Renderer {
     const length = toDots(flipper.length)
     const tipX = px + Math.cos(angle) * length
     const tipY = py + Math.sin(angle) * length
-    const thickness = 6
+    // Physics capsule diameter is 15 board units → 7.5 dots; 7 keeps the art
+    // on the hitbox without the extra dot reading as a fatter flipper.
+    const thickness = 7
     const hot = Math.min(1, Math.abs(flipper.angularVelocity) / 18)
     const nx = Math.sin(angle)
     const ny = -Math.cos(angle)

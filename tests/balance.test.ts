@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createBall } from '../src/game/ball'
 import {
+  BALL_BASE_R,
   DRAIN_PENALTY,
   GATE,
   H,
@@ -9,7 +10,9 @@ import {
   MULTIBALL_RESPAWN_DELAY,
   PATH_INFO,
   RESPAWN_DELAY,
+  WALLS,
 } from '../src/game/constants'
+import { distanceToSegment } from '../src/game/geometry'
 import { monsterStats, type MonsterType } from '../src/game/monster'
 import { RNG } from '../src/game/rng'
 import { World } from '../src/game/world'
@@ -149,6 +152,50 @@ describe('flipper contact curve', () => {
     // No pop-up: the ball rides the flipper down under gravity only.
     expect(minVy).toBeGreaterThan(-120)
     expect(ball.y).toBeGreaterThan(surfaceY)
+  })
+})
+
+describe('flipper geometry at the gate', () => {
+  it('rests flush against the lower ramp, so no ball squeezes through', () => {
+    const { world } = worldWithBall()
+    const ramps = [WALLS[0], WALLS[2]]
+    ramps.forEach((wall, index) => {
+      const flipper = world.flippers[index]
+      const tip = flipper.tip
+      // The ramp's centreline runs straight into the pivot.
+      const pivotOff = distanceToSegment(
+        flipper.pivot.x,
+        flipper.pivot.y,
+        wall.ax,
+        wall.ay,
+        wall.bx,
+        wall.by,
+      )
+      expect(pivotOff, `ramp ${index} at the pivot`).toBeLessThan(1)
+
+      // Where the ramp ends at the gate post, the paddle still overlaps it:
+      // there is no ball-wide slit between wall and rubber.
+      const mouth = distanceToSegment(
+        wall.bx,
+        wall.by,
+        flipper.pivot.x,
+        flipper.pivot.y,
+        tip.x,
+        tip.y,
+      )
+      expect(mouth, `ramp ${index} gap at the post`).toBeLessThan(wall.r + flipper.radius)
+      expect(mouth, `ramp ${index} not buried in the post`).toBeGreaterThan(0)
+    })
+  })
+
+  it('leaves a drain gap between the tips that one ball can fall through', () => {
+    const { world } = worldWithBall()
+    const [left, right] = world.flippers
+    const clear = Math.abs(right.tip.x - left.tip.x) - 2 * left.radius
+    expect(clear).toBeGreaterThan(2 * BALL_BASE_R)
+    expect(clear).toBeLessThan(2 * BALL_BASE_R * 2)
+    // both tips sit level with each other in front of the gate
+    expect(right.tip.y).toBeCloseTo(left.tip.y, 5)
   })
 })
 

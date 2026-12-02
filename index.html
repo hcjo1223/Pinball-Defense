@@ -48,21 +48,22 @@
             <span class="balls" id="hud-balls"></span>
           </div>
 
-          <div class="synergy" id="hud-synergy"></div>
-
-          <div class="hud-btns">
+          <!-- Top tool rail: mute / pause / nudge live here so the bottom of
+               the board stays clear for the flipper thumbs. -->
+          <div class="hud-tools" id="hud-tools">
             <button class="icon-btn" id="btn-mute" type="button" aria-label="효과음 켜기/끄기">
-              🔊
+              <span class="icon-glyph">♪</span>
             </button>
             <button class="icon-btn" id="btn-pause" type="button" aria-label="일시정지">
               ❚❚
             </button>
+            <button class="nudge" id="btn-nudge" type="button" aria-label="테이블 흔들기 (Nudge)">
+              <span class="nudge-k">NUDGE</span>
+              <small class="nudge-s" id="nudge-state">READY</small>
+            </button>
           </div>
 
-          <button class="nudge" id="btn-nudge" type="button">
-            <span class="nudge-k">NUDGE</span>
-            <small class="nudge-s" id="nudge-state">READY</small>
-          </button>
+          <div class="synergy" id="hud-synergy"></div>
 
           <div class="toast" id="hud-toast"></div>
         </div>
