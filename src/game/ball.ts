@@ -17,8 +17,13 @@ export interface Ball {
   hitCooldowns: Map<number, number>
   /** Cosmetic spin used by the renderer. */
   spin: number
-  /** Seconds spent nearly motionless (used to free a wedged ball). */
-  slowT: number
+  /** Seconds since the stuck watch last checked this ball. */
+  stuckT: number
+  /** Distance travelled since the last stuck check. */
+  stuckPath: number
+  /** Where the ball was when the stuck watch last reset (anti-wedge). */
+  anchorX: number
+  anchorY: number
   /** Held on the plunger spring, waiting for the shot. */
   held: boolean
   /** Lateral angle the plunger will fire at. */
@@ -43,7 +48,10 @@ export function createBall(x: number, y: number, vx: number, vy: number, radius 
     trail: [],
     hitCooldowns: new Map(),
     spin: Math.random() * Math.PI * 2,
-    slowT: 0,
+    stuckT: 0,
+    stuckPath: 0,
+    anchorX: x,
+    anchorY: y,
     held: false,
     launchAngle: 0,
     laneT: 0,

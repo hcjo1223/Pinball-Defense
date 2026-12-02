@@ -2,27 +2,34 @@ import { createBall, resetBallIds, type Ball } from './ball'
 import {
   BALL_BASE_DAMAGE,
   BALL_BASE_R,
+  BUMPER_KICK,
   DRAIN_PENALTY,
   FLIPPER_LEFT,
+  FLIPPER_REST_BOUNCE,
   FLIPPER_RIGHT,
+  FLIPPER_SWING_BOUNCE,
   GATE,
   GATE_MAX_HP,
   GRAVITY,
   H,
   LANE,
   LANE_GATE,
+  MACHINE_BOUNCE,
   MACHINE_SLOTS,
   MAX_BALL_SPEED,
+  MONSTER_BOUNCE,
+  MULTIBALL_RESPAWN_DELAY,
   PATH_INFO,
   PLUNGER_CHARGE,
   PLUNGER_RECOIL,
   PLAY,
   RESPAWN_DELAY,
+  WALL_BOUNCE,
   WALL_R,
   WALLS,
   W,
 } from './constants'
-import { Flipper } from './flipper'
+import { FLIPPER_MAX_OMEGA, Flipper, flipperKickSpeed } from './flipper'
 import { clamp, circleCircle, circleSegment } from './geometry'
 import { createMachine, type Machine, type MachineType } from './machines'
 import {
@@ -142,8 +149,6 @@ const MONSTER_COLOR: Record<MonsterType, string> = {
   boss: '#c084ff',
 }
 
-const FLIPPER_KICK = 34
-
 export class World {
   readonly rng: RNG
   mods: Mods = defaultMods()
@@ -174,6 +179,8 @@ export class World {
   readonly nudgeMax = 2.4
 
   private respawnTimer = 0
+  /** Permanent balls still waiting on the spring (multiball top-up). */
+  private respawnQueue = 0
   private drainHandled = false
 
   constructor(rng: RNG = new RNG(1)) {
@@ -463,21 +470,29 @@ export class World {
       ball.vx *= k
       ball.vy *= k
     }
-    // Anti-wedge: a nearly motionless ball gets a small kick instead of
-    // sitting in a corner forever (the table's version of "give it a nudge").
-    if (speed < 30) {
-      ball.slowT += dt
-      if (ball.slowT > 1.5) {
-        ball.slowT = 0
+    // Anti-wedge: a ball that keeps moving but never gets anywhere (wedged in a
+    // pocket, or hopping straight up and down on a bumper) gets a nudge so the
+    // table never holds it forever. Net displacement alone is not enough — a
+    // ball creeping down a ramp is slow but is on its way — so the watch also
+    // looks at how far the ball travelled without making progress.
+    ball.stuckT += dt
+    if (ball.stuckT > 1.2) {
+      const net = Math.hypot(ball.x - ball.anchorX, ball.y - ball.anchorY)
+      const travelled = ball.stuckPath
+      const stuck = net < 46 && (travelled > 90 || speed < 20)
+      ball.stuckT = 0
+      ball.stuckPath = 0
+      ball.anchorX = ball.x
+      ball.anchorY = ball.y
+      if (stuck) {
         const towardCenter = ball.x < W / 2 ? 1 : -1
-        ball.vx += this.rng.range(60, 170) * towardCenter + this.rng.range(-40, 40)
-        ball.vy -= this.rng.range(220, 330)
+        ball.vx += this.rng.range(150, 260) * towardCenter + this.rng.range(-40, 40)
+        ball.vy -= this.rng.range(390, 470)
         this.burst(ball.x, ball.y, '#9ad8ff', 5, 100)
         this.events.push({ type: 'nudge', x: ball.x, y: ball.y })
       }
-    } else {
-      ball.slowT = 0
     }
+    ball.stuckPath += speed * dt
     ball.x += ball.vx * dt
     ball.y += ball.vy * dt
     ball.spin += speed * dt * 0.012
@@ -489,6 +504,9 @@ export class World {
     this.collideFlippers(ball)
     this.collideMachines(ball)
     this.collideMonsters(ball)
+    // Collisions may add energy (bumpers, flippers); the table still has a
+    // top speed, so nothing leaves a hit at a speed the player cannot follow.
+    this.limitSpeed(ball)
 
     if (ball.y - ball.r > H + 40 || ball.x < PLAY.left - 120 || ball.x > PLAY.right + 120) {
       this.popBall(ball, true)
@@ -496,6 +514,15 @@ export class World {
       // swallowed by the castle gate (the only drain the walls leave open)
       this.popBall(ball, true)
     }
+  }
+
+  /** Caps a ball at MAX_BALL_SPEED without changing its direction. */
+  private limitSpeed(ball: Ball): void {
+    const speed = Math.hypot(ball.vx, ball.vy)
+    if (speed <= MAX_BALL_SPEED) return
+    const k = MAX_BALL_SPEED / speed
+    ball.vx *= k
+    ball.vy *= k
   }
 
   private popBall(ball: Ball, drained: boolean): void {
@@ -508,27 +535,44 @@ export class World {
   }
 
   private updateRespawn(dt: number): void {
-    if (this.balls.length > 0) {
+    // Nothing left at all: pay the gate penalty once, then rebuild the full
+    // multiball set on the spring.
+    if (this.balls.length === 0) {
+      if (!this.drainHandled) {
+        this.drainHandled = true
+        this.gate.hp = Math.max(0, this.gate.hp - DRAIN_PENALTY)
+        this.gate.flash = Math.max(this.gate.flash, 0.5)
+        this.combo = 0
+        this.comboTimer = 0
+        this.shake = Math.max(this.shake, 4)
+        this.events.push({ type: 'drain', value: DRAIN_PENALTY })
+        if (this.gate.hp <= 0) this.events.push({ type: 'gateDown' })
+        this.respawnQueue = this.mods.maxBalls
+        this.respawnTimer = RESPAWN_DELAY
+      }
+    } else {
       this.drainHandled = false
-      return
     }
-    if (!this.drainHandled) {
-      this.drainHandled = true
-      this.gate.hp = Math.max(0, this.gate.hp - DRAIN_PENALTY)
-      this.gate.flash = Math.max(this.gate.flash, 0.5)
-      this.combo = 0
-      this.comboTimer = 0
-      this.respawnTimer = RESPAWN_DELAY
-      this.shake = Math.max(this.shake, 4)
-      this.events.push({ type: 'drain', value: DRAIN_PENALTY })
-      if (this.gate.hp <= 0) this.events.push({ type: 'gateDown' })
-      return
+
+    // Multiball keeps its count: a permanent ball that drains is replaced once
+    // the spring is free, so the player never drops back to a single ball.
+    // Temporary split balls (ttl > 0) are not part of the count and still
+    // expire on their own.
+    const permanent = this.balls.reduce((n, ball) => (ball.ttl > 0 ? n : n + 1), 0)
+    const deficit = this.mods.maxBalls - permanent - this.respawnQueue
+    if (deficit > 0) {
+      this.respawnQueue += deficit
+      this.respawnTimer = Math.max(this.respawnTimer, MULTIBALL_RESPAWN_DELAY)
     }
+    if (this.respawnQueue <= 0) return
+
     this.respawnTimer -= dt
-    if (this.respawnTimer <= 0) {
-      this.drainHandled = false
-      this.launchBall()
-    }
+    if (this.respawnTimer > 0) return
+    // One ball at a time, and only onto an idle spring.
+    if (this.plunger.phase !== 'idle' || this.balls.some((ball) => ball.held)) return
+    this.launchBall()
+    this.respawnQueue -= 1
+    this.respawnTimer = MULTIBALL_RESPAWN_DELAY
   }
 
   // -------------------------------------------------------------- collisions
@@ -536,14 +580,14 @@ export class World {
   private collideWalls(ball: Ball): void {
     if (ball.x - ball.r < PLAY.left) {
       ball.x = PLAY.left + ball.r
-      if (ball.vx < 0) ball.vx = -ball.vx * 0.72
+      if (ball.vx < 0) ball.vx = -ball.vx * WALL_BOUNCE.side
     } else if (ball.x + ball.r > PLAY.right) {
       ball.x = PLAY.right - ball.r
-      if (ball.vx > 0) ball.vx = -ball.vx * 0.72
+      if (ball.vx > 0) ball.vx = -ball.vx * WALL_BOUNCE.side
     }
     if (ball.y - ball.r < PLAY.top) {
       ball.y = PLAY.top + ball.r
-      if (ball.vy < 0) ball.vy = -ball.vy * 0.6
+      if (ball.vy < 0) ball.vy = -ball.vy * WALL_BOUNCE.top
     }
 
     for (const wall of WALLS) {
@@ -562,7 +606,7 @@ export class World {
       ball.y += hit.ny * hit.depth
       const vn = ball.vx * hit.nx + ball.vy * hit.ny
       if (vn < 0) {
-        const e = 0.5
+        const e = WALL_BOUNCE.stone
         ball.vx -= (1 + e) * vn * hit.nx
         ball.vy -= (1 + e) * vn * hit.ny
       }
@@ -586,7 +630,7 @@ export class World {
         ball.y += hit.ny * hit.depth
         const vn = ball.vx * hit.nx + ball.vy * hit.ny
         if (vn < 0) {
-          const e = 0.45
+          const e = WALL_BOUNCE.gate
           ball.vx -= (1 + e) * vn * hit.nx
           ball.vy -= (1 + e) * vn * hit.ny
         }
@@ -612,21 +656,37 @@ export class World {
       ball.x += hit.nx * hit.depth
       ball.y += hit.ny * hit.depth
 
-      const surface = flipper.pointVelocity(hit.px, hit.py)
-      const rvx = ball.vx - surface.x
-      const rvy = ball.vy - surface.y
-      const vn = rvx * hit.nx + rvy * hit.ny
+      // Where the ball met the flipper, as a fraction of its length: 0 at the
+      // pivot, 1 at the tip. This drives how much power the swing delivers.
+      const distFromPivot = Math.hypot(hit.px - flipper.pivot.x, hit.py - flipper.pivot.y)
+      const u = clamp(distFromPivot / Math.max(1, flipper.length), 0, 1)
+      const omega = flipper.angularVelocity
+      // The two flippers swing in opposite rotational directions; a swing only
+      // counts when it drives upward into the ball.
+      const swingDir = Math.sign(flipper.config.activeAngle - flipper.config.restAngle) || -1
+      const swinging = flipper.active && omega * swingDir > 3
+
+      // The flipper is a solid body, so the ball's own approach bounces off it
+      // — softly when the flipper is resting, so the ball settles onto it and
+      // rolls down instead of popping up.
+      const vn = ball.vx * hit.nx + ball.vy * hit.ny
       if (vn < 0) {
-        const e = 0.3
+        const e = swinging ? FLIPPER_SWING_BOUNCE : FLIPPER_REST_BOUNCE
         ball.vx -= (1 + e) * vn * hit.nx
         ball.vy -= (1 + e) * vn * hit.ny
       }
 
-      const omega = Math.abs(flipper.angularVelocity)
-      if (omega > 3) {
-        const kick = Math.min(omega, 26) * FLIPPER_KICK * this.mods.flipperPower
-        ball.vx += hit.nx * kick
-        ball.vy += hit.ny * kick
+      // The swing's energy is added by contact position, not by the surface
+      // speed (which is fastest at the tip): full power in the inner/middle
+      // sweet spot, a scuff out near the end of the flipper.
+      if (swinging && hit.ny < -0.05) {
+        const swing = Math.min(Math.abs(omega), FLIPPER_MAX_OMEGA) / FLIPPER_MAX_OMEGA
+        const target = flipperKickSpeed(u, swing) * this.mods.flipperPower
+        const along = ball.vx * hit.nx + ball.vy * hit.ny
+        if (along < target) {
+          ball.vx += (target - along) * hit.nx
+          ball.vy += (target - along) * hit.ny
+        }
       }
     }
   }
@@ -657,13 +717,13 @@ export class World {
       ball.x = machine.x + nx * (machine.r + ball.r)
       ball.y = machine.y + ny * (machine.r + ball.r)
       if (vn < 0) {
-        ball.vx -= 1.8 * vn * nx
-        ball.vy -= 1.8 * vn * ny
+        ball.vx -= (1 + MACHINE_BOUNCE) * vn * nx
+        ball.vy -= (1 + MACHINE_BOUNCE) * vn * ny
       }
 
       if (machine.type === 'bumper') {
-        ball.vx += nx * 250
-        ball.vy += ny * 250
+        ball.vx += nx * BUMPER_KICK
+        ball.vy += ny * BUMPER_KICK
         if (machine.cd <= 0) {
           machine.cd = 0.12
           machine.flash = 1
@@ -715,7 +775,7 @@ export class World {
 
       const vn = ball.vx * hit.nx + ball.vy * hit.ny
       if (vn > 0) {
-        const e = 0.9
+        const e = MONSTER_BOUNCE
         ball.vx -= (1 + e) * vn * hit.nx
         ball.vy -= (1 + e) * vn * hit.ny
       }
