@@ -15,6 +15,12 @@ export interface Ball {
   trail: { x: number; y: number }[]
   /** Per-monster hit cooldown so one contact resolves once, not every substep. */
   hitCooldowns: Map<number, number>
+  /**
+   * The flipper swing that last kicked this ball, per flipper index. The swing
+   * impulse lands once per swing instead of every frame the flipper sweeps
+   * through the ball, so the contact position keeps its say over the power.
+   */
+  flipSwing: Map<number, number>
   /** Cosmetic spin used by the renderer. */
   spin: number
   /** Seconds since the stuck watch last checked this ball. */
@@ -47,6 +53,7 @@ export function createBall(x: number, y: number, vx: number, vy: number, radius 
     ttl: 0,
     trail: [],
     hitCooldowns: new Map(),
+    flipSwing: new Map(),
     spin: Math.random() * Math.PI * 2,
     stuckT: 0,
     stuckPath: 0,

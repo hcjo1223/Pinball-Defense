@@ -639,7 +639,7 @@ export class World {
   }
 
   private collideFlippers(ball: Ball): void {
-    for (const flipper of this.flippers) {
+    this.flippers.forEach((flipper, index) => {
       const tip = flipper.tip
       const hit = circleSegment(
         ball.x,
@@ -651,7 +651,7 @@ export class World {
         tip.y,
         flipper.radius,
       )
-      if (!hit) continue
+      if (!hit) return
 
       ball.x += hit.nx * hit.depth
       ball.y += hit.ny * hit.depth
@@ -676,19 +676,25 @@ export class World {
         ball.vy -= (1 + e) * vn * hit.ny
       }
 
-      // The swing's energy is added by contact position, not by the surface
-      // speed (which is fastest at the tip): full power in the inner/middle
-      // sweet spot, a scuff out near the end of the flipper.
-      if (swinging && hit.ny < -0.05) {
+      // The swing's energy is added by contact position, as a lever works: a
+      // knock near the pivot only nudges the ball, the middle lifts it cleanly,
+      // and a catch right at the tip sends it out hardest (the table's speed
+      // cap still applies afterwards).
+      //
+      // It lands once per swing: the flipper keeps rotating through the ball
+      // for several frames, and re-applying the impulse each frame would stack
+      // the kick until every hit on the face sat at the speed cap.
+      if (swinging && hit.ny < -0.05 && ball.flipSwing.get(index) !== flipper.swingId) {
         const swing = Math.min(Math.abs(omega), FLIPPER_MAX_OMEGA) / FLIPPER_MAX_OMEGA
         const target = flipperKickSpeed(u, swing) * this.mods.flipperPower
         const along = ball.vx * hit.nx + ball.vy * hit.ny
         if (along < target) {
+          ball.flipSwing.set(index, flipper.swingId)
           ball.vx += (target - along) * hit.nx
           ball.vy += (target - along) * hit.ny
         }
       }
-    }
+    })
   }
 
   private collideMachines(ball: Ball): void {

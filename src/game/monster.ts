@@ -10,11 +10,17 @@ export interface MonsterStats {
   score: number
 }
 
+/**
+ * March speeds are the first pass slowed by about a third (goblin 36 → 24,
+ * scout 74 → 50, orc 22 → 15, boss 15 → 10 px/s), so a monster takes long
+ * enough to walk down its lane that the player can read the line and line up a
+ * flipper shot instead of losing the gate to whatever slipped past.
+ */
 const BASE: Record<MonsterType, MonsterStats> = {
-  goblin: { hp: 20, speed: 36, r: 13, damage: 4, score: 10 },
-  scout: { hp: 12, speed: 74, r: 10, damage: 3, score: 14 },
-  orc: { hp: 72, speed: 22, r: 19, damage: 9, score: 32 },
-  boss: { hp: 420, speed: 15, r: 30, damage: 26, score: 160 },
+  goblin: { hp: 20, speed: 24, r: 13, damage: 4, score: 10 },
+  scout: { hp: 12, speed: 50, r: 10, damage: 3, score: 14 },
+  orc: { hp: 72, speed: 15, r: 19, damage: 9, score: 32 },
+  boss: { hp: 420, speed: 10, r: 30, damage: 26, score: 160 },
 }
 
 export const MONSTER_LABEL: Record<MonsterType, string> = {
@@ -28,7 +34,9 @@ export const MONSTER_LABEL: Record<MonsterType, string> = {
 export function monsterStats(type: MonsterType, wave: number): MonsterStats {
   const base = BASE[type]
   const hpScale = 1 + Math.max(0, wave - 1) * 0.17
-  const speedScale = 1 + Math.max(0, wave - 1) * 0.024
+  // Kept gentler than the HP ramp: the walk should stay readable, so the late
+  // waves pressure the gate with numbers and toughness rather than a stampede.
+  const speedScale = 1 + Math.max(0, wave - 1) * 0.02
   const damageScale = 1 + Math.floor(Math.max(0, wave - 1) / 4)
   return {
     hp: Math.round(base.hp * hpScale),

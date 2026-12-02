@@ -12,25 +12,49 @@ export const FLIPPER_MAX_OMEGA = 22
 
 /**
  * Flipper swing power: `BASE` is the part of the hit that goes into the ball
- * whatever the position, `POWER` is added at full angular speed on the sweet
- * spot. Both are upward speeds in px/s along the contact normal.
+ * whatever the position, `POWER` is added at full angular speed at the tip.
+ * Both are upward speeds in px/s along the contact normal.
  */
 export const FLIPPER_KICK_BASE = 180
-export const FLIPPER_KICK_POWER = 1050
+export const FLIPPER_KICK_POWER = 1140
 
 /**
  * Contact strength along the flipper, where `u` is the distance from the pivot
- * divided by the flipper length (0 = pivot, 1 = tip).
+ * divided by the flipper length (0 = pivot, 1 = tip), read as a fraction of
+ * `FLIPPER_KICK_BASE + FLIPPER_KICK_POWER`.
  *
- * The inner/middle sweet spot (u ≈ 0.2 ~ 0.7) is full power. The very base is a
- * little soft, and past u = 0.7 the power falls away fast so a hit out on the
- * tip only scuffs the ball instead of launching it across the field.
+ * A flipper is a lever: the tip travels farthest in the same swing, so the ball
+ * comes off fastest when it is caught out at the end. A knock near the pivot is
+ * a soft touch, the middle is the reliable aiming zone, and the outer third is
+ * the hard shot.
  */
+export const FLIPPER_CONTACT_CURVE: Array<[number, number]> = [
+  [0, 0.44],
+  [0.3, 0.54],
+  [0.35, 0.72],
+  [0.6, 0.79],
+  [0.8, 0.97],
+  [1, 1],
+]
+
+/** Ease-in-out between two points of the curve, so there are no kinks. */
+function smoothstep(t: number): number {
+  return t * t * (3 - 2 * t)
+}
+
 export function flipperSweetSpot(u: number): number {
   const t = u < 0 ? 0 : u > 1 ? 1 : u
-  if (t <= 0.18) return 0.55 + (t / 0.18) * 0.45
-  if (t <= 0.7) return 1
-  return Math.max(0.42, 1 - 3.2 * (t - 0.7))
+  let prev = FLIPPER_CONTACT_CURVE[0]
+  if (t <= prev[0]) return prev[1]
+  for (let i = 1; i < FLIPPER_CONTACT_CURVE.length; i++) {
+    const cur = FLIPPER_CONTACT_CURVE[i]
+    if (t <= cur[0]) {
+      const k = smoothstep((t - prev[0]) / (cur[0] - prev[0]))
+      return prev[1] + (cur[1] - prev[1]) * k
+    }
+    prev = cur
+  }
+  return prev[1]
 }
 
 /** Upward speed a swing gives the ball at `u`; `swing` is 0..1 of full omega. */
@@ -50,6 +74,8 @@ export class Flipper {
   angularVelocity = 0
   active = false
   lengthScale = 1
+  /** Counts swings (each press of a released flipper), so a ball is kicked once per swing. */
+  swingId = 0
 
   constructor(config: FlipperConfig) {
     this.config = config
@@ -76,6 +102,7 @@ export class Flipper {
   }
 
   press(): void {
+    if (!this.active) this.swingId += 1
     this.active = true
   }
 

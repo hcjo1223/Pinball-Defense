@@ -7,8 +7,10 @@ import {
   LANE,
   MAX_BALL_SPEED,
   MULTIBALL_RESPAWN_DELAY,
+  PATH_INFO,
   RESPAWN_DELAY,
 } from '../src/game/constants'
+import { monsterStats, type MonsterType } from '../src/game/monster'
 import { RNG } from '../src/game/rng'
 import { World } from '../src/game/world'
 
@@ -56,7 +58,7 @@ function placeOnFlipper(
   return ball
 }
 
-/** Highest upward speed the ball picks up from one swing. */
+/** Highest upward speed the ball picks up from one swing (px/s, positive). */
 function swingAt(side: 'left' | 'right', u: number): number {
   const { world } = worldWithBall()
   const ball = placeOnFlipper(world, side, u)
@@ -66,35 +68,70 @@ function swingAt(side: 'left' | 'right', u: number): number {
     world.step(STEP)
     minVy = Math.min(minVy, ball.vy)
   }
-  return minVy
+  return -minVy
 }
 
 describe('flipper contact curve', () => {
-  it('launches firmly from the inner/middle sweet spot', () => {
+  it('drives the ball hardest off the outer tip (the lever)', () => {
     for (const side of ['left', 'right'] as const) {
-      const sweet = swingAt(side, 0.45)
-      expect(sweet, `${side} flipper sweet spot`).toBeLessThan(-900)
+      const tip = swingAt(side, 0.9)
+      const middle = swingAt(side, 0.5)
+      const inner = swingAt(side, 0.15)
+      expect(tip, `${side} flipper tip beats the middle`).toBeGreaterThan(middle)
+      expect(middle, `${side} flipper middle beats the pivot end`).toBeGreaterThan(inner)
     }
   })
 
-  it('only scuffs the ball with the outer tip of the flipper', () => {
+  it('sends a tip shot out near the table speed limit', () => {
     for (const side of ['left', 'right'] as const) {
-      const sweet = swingAt(side, 0.45)
-      const tip = swingAt(side, 0.95)
-      // The tip still lifts the ball a little, but far weaker than the middle.
-      expect(tip, `${side} flipper tip`).toBeLessThan(0)
-      expect(tip, `${side} flipper tip is not a rocket`).toBeGreaterThan(-700)
-      expect(tip / sweet, `${side} flipper tip/sweet ratio`).toBeGreaterThan(0.3)
-      expect(tip / sweet, `${side} flipper tip/sweet ratio`).toBeLessThan(0.7)
+      const tip = swingAt(side, 0.9)
+      expect(tip, `${side} flipper tip`).toBeGreaterThan(1100)
+      expect(tip, `${side} flipper tip stays on the table`).toBeLessThanOrEqual(MAX_BALL_SPEED)
     }
   })
 
-  it('weakens the tip hit further from the pivot', () => {
-    const middle = swingAt('left', 0.5)
-    const outer = swingAt('left', 0.75)
-    const tip = swingAt('left', 0.95)
-    expect(middle).toBeLessThan(outer)
-    expect(outer).toBeLessThan(tip)
+  it('keeps the middle in the comfortable aiming band', () => {
+    for (const side of ['left', 'right'] as const) {
+      const middle = swingAt(side, 0.5)
+      expect(middle, `${side} flipper middle`).toBeGreaterThan(820)
+      expect(middle, `${side} flipper middle`).toBeLessThan(1060)
+    }
+  })
+
+  it('only nudges the ball out of the pivot end', () => {
+    for (const side of ['left', 'right'] as const) {
+      const inner = swingAt(side, 0.15)
+      expect(inner, `${side} flipper pivot end`).toBeGreaterThan(480)
+      expect(inner, `${side} flipper pivot end`).toBeLessThan(720)
+    }
+  })
+
+  it('adds the swing kick once, not once per frame of the sweep', () => {
+    // The flipper keeps rotating through the ball for several frames. When the
+    // impulse was re-applied each frame, every hit from u ≈ 0.3 outward stacked
+    // up to the speed cap (1270) and the contact position stopped mattering.
+    const sweep = swingAt('left', 0.3)
+    expect(sweep).toBeLessThan(950)
+    expect(sweep).toBeGreaterThan(700)
+  })
+
+  it('kicks again on the next swing', () => {
+    const { world } = worldWithBall()
+    const ball = placeOnFlipper(world, 'left', 0.5)
+    world.setFlipper('left', true)
+    for (let i = 0; i < 20; i++) world.step(STEP)
+    world.setFlipper('left', false)
+    for (let i = 0; i < 60; i++) world.step(STEP)
+
+    // Back down on the face, then a fresh press: the new swing kicks again.
+    placeOnFlipper(world, 'left', 0.5)
+    world.setFlipper('left', true)
+    let minVy = 0
+    for (let i = 0; i < 60; i++) {
+      world.step(STEP)
+      minVy = Math.min(minVy, ball.vy)
+    }
+    expect(minVy).toBeLessThan(-700)
   })
 
   it('lets a ball settle on a resting flipper instead of bouncing it', () => {
@@ -112,6 +149,37 @@ describe('flipper contact curve', () => {
     // No pop-up: the ball rides the flipper down under gravity only.
     expect(minVy).toBeGreaterThan(-120)
     expect(ball.y).toBeGreaterThan(surfaceY)
+  })
+})
+
+describe('monster march speed', () => {
+  /** March speeds of the first pass, before the "enemies too fast" pass. */
+  const FIRST_PASS: Record<MonsterType, number> = { goblin: 36, scout: 74, orc: 22, boss: 15 }
+  const types = Object.keys(FIRST_PASS) as MonsterType[]
+
+  it('walks every unit about a third slower than the first pass', () => {
+    for (const type of types) {
+      const ratio = monsterStats(type, 1).speed / FIRST_PASS[type]
+      expect(ratio, `${type} speed vs first pass`).toBeGreaterThanOrEqual(0.62)
+      expect(ratio, `${type} speed vs first pass`).toBeLessThanOrEqual(0.7)
+    }
+  })
+
+  it('leaves at least 12 seconds of lane to cross, even for a scout', () => {
+    const laneLength = PATH_INFO[0].total
+    for (const type of types) {
+      const seconds = laneLength / monsterStats(type, 1).speed
+      expect(seconds, `${type} walk time`).toBeGreaterThan(12)
+    }
+  })
+
+  it('keeps the wave speed ramp gentle', () => {
+    for (const type of types) {
+      const first = monsterStats(type, 1).speed
+      const tenth = monsterStats(type, 10).speed
+      expect(tenth, `${type} still ramps`).toBeGreaterThan(first)
+      expect(tenth / first, `${type} wave-10 ramp`).toBeLessThan(1.25)
+    }
   })
 })
 
