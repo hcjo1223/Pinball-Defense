@@ -132,6 +132,44 @@ describe('UI', () => {
     expect(document.querySelector('.gate')!.classList.contains('is-critical')).toBe(true)
   })
 
+  it('adds a machine to the draft once it is standing on the field', () => {
+    const ui = new UI(makeHandlers())
+    const game = new Game(5)
+    game.start()
+    game.world.installMachine('coil')
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.update(1 / 60)
+    ui.sync(game)
+
+    const ids = [...document.querySelectorAll<HTMLButtonElement>('.card')].map((c) => c.dataset.id)
+    const offers = game.offers.map((card) => card.id)
+    expect(new Set(ids)).toEqual(new Set(offers))
+    for (const card of game.offers) {
+      if (card.id === 'upgrade_coil') expect(card.title).toBe('고전압 코일')
+    }
+  })
+
+  it('reports machine levels beside the upgrade tags', () => {
+    const ui = new UI(makeHandlers())
+    const game = new Game(5)
+    game.start()
+    game.world.upgradeMachine('bumper')
+    game.state.stacks.chain_ball = 1
+    ui.sync(game)
+
+    const synergy = document.getElementById('hud-synergy')!
+    expect(synergy.textContent).toContain('범퍼 Lv.2')
+    expect(synergy.textContent).toContain('연쇄 번개')
+    expect(synergy.querySelector('.tag-machine')).not.toBeNull()
+    expect(synergy.querySelector('.tag-machine.is-max')).toBeNull()
+
+    for (let i = 0; i < 3; i++) game.world.upgradeMachine('bumper')
+    ui.sync(game)
+    expect(synergy.textContent).toContain('범퍼 Lv.3')
+    expect(synergy.querySelector('.tag-machine.is-max')).not.toBeNull()
+  })
+
   it('shows the pause screen', () => {
     const handlers = makeHandlers()
     const ui = new UI(handlers)

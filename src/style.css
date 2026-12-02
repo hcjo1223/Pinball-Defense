@@ -29,6 +29,28 @@
   --bezel-lit: #33415c;
   --pixel: 'Galmuri11', 'Galmuri11 Fallback', 'DungGeunMo', 'Apple SD Gothic Neo',
     'Malgun Gothic', monospace;
+
+  /*
+   * iPhone notch / Dynamic Island / home indicator. `viewport-fit=cover` in
+   * index.html makes these real insets instead of 0; where the browser has no
+   * safe areas (desktop) they fall back to 0 and the layout is untouched.
+   * `--vh` is the usable viewport height: 100dvh where it is supported, since
+   * only dvh shrinks when Safari's toolbars appear (100vh would run the board
+   * under the status bar).
+   */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --vh: 100vh;
+  --avail-w: calc(100vw - var(--safe-left) - var(--safe-right));
+  --avail-h: calc(var(--vh) - var(--safe-top) - var(--safe-bottom));
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --vh: 100dvh;
+  }
 }
 
 * {
@@ -56,7 +78,12 @@ body {
   display: grid;
   place-items: center;
   width: 100%;
-  height: 100dvh;
+  height: 100vh;
+  height: var(--vh);
+  /* keeps the board, its HUD and the touch surface clear of the notch and the
+     home indicator; the stage shrinks to fit the remaining box instead of
+     sliding under the status bar */
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   background:
     repeating-linear-gradient(0deg, #070b16 0 3px, #05070f 3px 6px),
     #05070f;
@@ -65,8 +92,8 @@ body {
 #stage {
   --u: 1px;
   position: relative;
-  width: min(100vw, calc(100dvh * 9 / 16));
-  height: min(100dvh, calc(100vw * 16 / 9));
+  width: min(var(--avail-w), calc(var(--avail-h) * 9 / 16));
+  height: min(var(--avail-h), calc(var(--avail-w) * 16 / 9));
   overflow: hidden;
   background: #04060d;
   /* stepped arcade bezel: three hard rings, no blur */
@@ -278,6 +305,19 @@ canvas#game {
   background: #1b1440;
   border: calc(var(--u) * 2) solid var(--bezel);
   box-shadow: inset 0 0 0 calc(var(--u) * 1) #4a3a8f;
+}
+
+/* machine build level: gold for Lv.2, cyan for a maxed Lv.3 */
+.synergy .tag.tag-machine {
+  color: #ffe9b8;
+  background: #2a2110;
+  box-shadow: inset 0 0 0 calc(var(--u) * 1) #8a6a1f;
+}
+
+.synergy .tag.tag-machine.is-max {
+  color: #d9fbff;
+  background: #0d2634;
+  box-shadow: inset 0 0 0 calc(var(--u) * 1) #2f7f9c;
 }
 
 /* Top tool rail: mute / pause / nudge tucked under the KILL chip, stopping

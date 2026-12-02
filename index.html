@@ -19,6 +19,11 @@
     <title>Ballwark: Pinball Siege</title>
   </head>
   <body>
+    <!-- The stage is kept inside the phone's safe area by `--safe-*` in
+         style.css: `viewport-fit=cover` in the viewport meta above lets
+         env(safe-area-inset-*) report the Dynamic Island / status bar height,
+         and #app pads itself by that much so the top HUD (WAVE · 성문 · KILL)
+         never sits under it. -->
     <div id="app">
       <div id="stage">
         <canvas id="game" width="450" height="800"></canvas>

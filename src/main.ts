@@ -55,6 +55,12 @@ function fit(): void {
 fit()
 window.addEventListener('resize', fit)
 window.addEventListener('orientationchange', () => window.setTimeout(fit, 120))
+// iOS Safari reports the usable box through visualViewport; the toolbars slide
+// away without a window resize, and the stage has to re-measure so the HUD and
+// the flipper thumbs stay inside the safe area.
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fit)
+}
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => fit()).observe(stage)
 }
