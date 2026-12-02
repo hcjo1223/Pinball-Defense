@@ -7,11 +7,11 @@
 순수 TypeScript + HTML5 Canvas로 만들었고(런타임 의존성 0), 효과음은 Web Audio API로 실시간 합성합니다.
 모든 그래픽은 외부 이미지 없이 **문자열 도트 맵으로 그리는 프로시저럴 픽셀 아트**입니다.
 
-- 무대: 450 × 800 논리 해상도(9:16), PC에서는 중앙 정렬, 모바일에서는 화면에 꽉 차게 렌더링
-- 아이폰 안전 영역: `viewport-fit=cover` + `env(safe-area-inset-*)`로 보드를 다이내믹 아일랜드·홈 인디케이터 안쪽에 앉힘. 일반 Safari 탭처럼 `env(safe-area-inset-top)`이 0px로 보고되는 환경에서도 폰 너비(≤600px) 화면은 상단 54px을 강제로 확보해 상단 HUD가 상태바·다이내믹 아일랜드에 절대 가리지 않습니다
+- 무대: 450 × 800 논리 해상도(9:16), PC·태블릿은 9:16 아케이드 액자로 중앙 정렬, 폰(≤600px)은 안전 영역 안에서 **화면 가로·세로를 꽉 채워** 좌우 검은 여백 없이 렌더링
+- 아이폰 안전 영역: `viewport-fit=cover` + `env(safe-area-inset-*)`로 보드를 다이내믹 아일랜드·홈 인디케이터 안쪽에 앉힘. 일반 Safari 탭처럼 `env(safe-area-inset-top)`이 0px로 보고되는 환경에서도 폰 너비(≤600px) 화면은 상단 48px을 강제로 확보해 상단 HUD가 상태바·다이내믹 아일랜드에 절대 가리지 않습니다
 - 픽셀 파이프라인: 225 × 400 오프스크린 도트 캔버스 → 정수배 최근접 업스케일(`image-rendering: pixelated`)
 - 조작: PC 키보드 + 모바일 멀티터치 동시 지원
-- 테스트: Vitest 188개 (물리·충돌·웨이브·업그레이드·게임 루프·UI·렌더러·픽셀 파이프라인·머신 레벨·안전 영역 레이아웃)
+- 테스트: Vitest 190개 (물리·충돌·웨이브·업그레이드·게임 루프·UI·렌더러·픽셀 파이프라인·머신 레벨·안전 영역 레이아웃)
 
 ---
 
@@ -157,16 +157,42 @@ tests/                  geometry / flipper / waves / physics / plunger / upgrade
 1. `#app`이 `padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)`만큼 안으로 들어가고,
 2. `#stage`는 남은 박스 안에서 9:16을 유지한 채 가장 크게 자리 잡습니다(`--avail-w`/`--avail-h`).
    `100dvh`가 Safari 툴바가 보일 때만 줄어드는 값을 쓰므로, 툴바가 올라온 순간에도 보드가 상태바 밑으로 미끄지지 않습니다.
+   단, **폰 너비(≤600px)에서는 9:16을 버리고 `width: var(--avail-w); height: var(--avail-h)`로 박스를 그대로 채웁니다**(아래 “모바일 가로 여백 제거”).
 3. 캔버스·HUD·터치 레이어가 모두 `#stage` 기준 `inset: 0`이라, 상단 HUD(WAVE · 성문 · KILL · ♪/❚❚/NUDGE 레일)가 통째로 안전 영역 밑으로 내려갑니다.
 4. 터치 판정은 그대로 `canvas.getBoundingClientRect()` 기준이라 보드가 줄어들거나 내려가도 화면 좌/우가 플리퍼 좌/우와 1:1로 맞습니다.
 5. iOS의 툴바 슬라이드처럼 `visualViewport`만 바뀌는 경우도 `fit()`을 다시 돌려 재측정합니다.
-6. `@media (max-width: 600px)`에서는 `--safe-top: max(env(safe-area-inset-top, 0px), 54px)`로 **상단 54px을 보장**합니다. 일반 Safari 탭은 `env(safe-area-inset-top)`을 0px로 보고하기 때문에, 이 하한이 없으면 보드와 상단 HUD가 다이내믹 아일랜드/상태바 뒤로 다시 올라갑니다(393×730 실측: HUD 상단이 화면 최상단에서 62.4px, 툴 레일 100.5px).
+6. `@media (max-width: 600px)`에서는 `--safe-top: max(env(safe-area-inset-top, 0px), 48px)`로 **상단 48px을 보장**합니다. 일반 Safari 탭은 `env(safe-area-inset-top)`을 0px로 보고하기 때문에, 이 하한이 없으면 보드와 상단 HUD가 다이내믹 아일랜드/상태바 뒤로 다시 올라갑니다(393×730·`env()=0` 실측: HUD 상단이 화면 최상단에서 56.7px, 툴 레일 96.0px — 아일랜드 하단 54px보다 아래).
+
+### 모바일 가로 여백 제거 (PR #9)
+
+PR #8까지는 폰에서도 `#stage`가 9:16 고정이라, 세로로 긴 폰 화면에서는 **좌우에 검은 기둥**이 남고 그 위에 베젤 링(좌우 5u ≈ 4.4px)까지 얹혀 보드가 "액자에 끼인" 것처럼 보였습니다. 폰은 9:16보다 훨씬 세로로 길어서 세로가 남고, 남는 세로를 9:16이 못 쓰니 가로가 줄어드는 구조였습니다.
+
+폰 너비(≤600px)에서는 비율 고정을 풀고 안전 영역 박스를 그대로 채웁니다.
+
+```css
+@media (max-width: 600px) {
+  #app   { place-items: stretch; }              /* 중앙 정렬 대신 채우기 — 0.5px 틈도 안 남김 */
+  #stage { width: var(--avail-w); height: var(--avail-h); box-shadow: none; }  /* 베젤 제거 */
+}
+```
+
+- `#stage`가 가로 100%가 되고, 캔버스·HUD·터치 레이어는 여전히 `inset: 0`이라 같은 박스를 공유합니다.
+- 보드 아트는 박스에 맞춰 늘어납니다(9:16 대비 실측 1.4~4.5% 차이). 이 도트 크기(1유닛 ≈ 0.87px)에서는 육안으로 구분되지 않고, 공·범퍼·플리퍼 모두 화면 끝까지 보입니다.
+- 데스크톱·태블릿(≥601px)은 기존 9:16 중앙 정렬 + 스텝 베젤 그대로입니다.
+
+| 고치기 전 · 393×730 (좌우 7.8px 여백 + 베젤) | 고친 후 · 같은 조건 (가로 0~393) |
+| --- | --- |
+| ![before](docs/mobile-fullwidth-before.png) | ![after](docs/mobile-fullwidth-after.png) |
+
+| 고친 후 · 393×852 standalone | 고친 후 · 900×1000 데스크톱(그대로) |
+| --- | --- |
+| ![standalone](docs/mobile-standalone-after.png) | ![desktop](docs/mobile-desktop-after.png) |
 
 | 고치기 전 (상단 HUD가 상태바에 가림) | 고친 후 (안전 영역 아래로) |
 | --- | --- |
 | ![before](docs/safe-top-before.png) | ![after](docs/safe-top-after.png) |
 
-PR #7의 `docs/safe-area-before/after.png`는 `env()`가 실제 값(59px)을 보고하는 스탠드얼론 환경 비교이고, 위 두 장은 `env()=0`인 일반 Safari 탭에서 54px 하한이 실제로 HUD를 아래로 내리는지 본 비교입니다.
+PR #7의 `docs/safe-area-before/after.png`는 `env()`가 실제 값(59px)을 보고하는 스탠드얼론 환경 비교이고, 위 두 장은 `env()=0`인 일반 Safari 탭에서 하한이 실제로 HUD를 아래로 내리는지 본 비교입니다.
 
 머신 레벨은 필드에서 바로 읽힙니다 — Lv.2 금색 링, Lv.3 청록 오라 + 점 2개.
 
@@ -194,7 +220,7 @@ PR #7의 `docs/safe-area-before/after.png`는 `env()`가 실제 값(59px)을 보
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5173
-npm test         # Vitest 188개
+npm test         # Vitest 190개
 npm run build    # tsc --noEmit && vite build → dist/
 npm run preview  # 빌드 결과 미리보기
 ```
@@ -289,7 +315,7 @@ git push -f origin gh-pages
 - `plunger` — 스프링 위에서 출발·압축 후 발사, 아치를 통해 필드 진입, 일방통행 게이트로 역류 차단, 하단 성벽 봉쇄(어느 x에서 떨어뜨려도 성문으로만 배출), 레인 낙하 공 자동 재발사
 - `upgrades` — 카드 풀, 중첩 한도, 슬롯이 꽉 차면 설치 카드 제외, 효과 적용
 - `machine-levels` — 머신 Lv.1~3 수치 테이블(범퍼 범위·피해·2연타, 코일 2/4/7체·기절, 화로 화염 시간·주기 파동, 가속 배율·관통), 낮은 레벨부터 차례로 올라가는 강화 순서와 Lv.3 상한, 강화 카드의 조건부 등장과 소진, 실제 필드에서의 충격파 2연타·번개 대상 수·화염 파동·관통 통과(반사 없음)
-- `layout` — `viewport-fit=cover`와 `env(safe-area-inset-*)`, `#app` 패딩·`#stage` 9:16 유지, HUD·캔버스가 같은 박스(inset: 0)에 묶여 잘리지 않는지
+- `layout` — `viewport-fit=cover`와 `env(safe-area-inset-*)`, `#app` 패딩, 데스크톱 `#stage` 9:16 유지·폰 가로/세로 꽉 채우기·베젤 제거, HUD·캔버스가 같은 박스(inset: 0)에 묶여 잘리지 않는지
 - `ui` — 타이틀/플레이/업그레이드/일시정지/게임오버 화면과 HUD 수치, 머신 레벨 태그 표시
 - `game` — 상태 머신, 웨이브 클리어 → 카드 3장 → 다음 웨이브, 성문 붕괴 → 게임오버, 봇 플레이로 웨이브 1 클리어
 - `ui` — 타이틀/플레이/업그레이드/일시정지/게임오버 화면과 HUD 수치

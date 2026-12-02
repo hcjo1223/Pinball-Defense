@@ -13,6 +13,19 @@ function rule(selector: string): string {
   return css.slice(index, css.indexOf('}', index))
 }
 
+/** The body of the phone-width media query that holds `marker`. */
+function phoneBlock(marker: string): string {
+  const open = '@media (max-width: 600px) {'
+  let start = css.indexOf(open)
+  while (start >= 0) {
+    const end = css.indexOf('\n}', start)
+    const block = css.slice(start + open.length, end)
+    if (block.includes(marker)) return block
+    start = css.indexOf(open, start + 1)
+  }
+  expect.fail(`no phone-width block holding ${marker}`)
+}
+
 describe('iPhone safe area layout', () => {
   it('opts the page into the safe area', () => {
     expect(html).toContain('viewport-fit=cover')
@@ -50,13 +63,34 @@ describe('iPhone safe area layout', () => {
     expect(rule('#stage')).toContain('* 16 / 9')
   })
 
-  it('forces a 54px top inset on phone-width screens', () => {
+  it('forces a 48px top inset on phone-width screens', () => {
     // a normal iPhone Safari tab reports env(safe-area-inset-top) as 0px, which
-    // used to leave the WAVE · 성문 · KILL bar and the tool rail under the island
-    const start = css.indexOf('@media (max-width: 600px)')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const block = css.slice(start, css.indexOf('\n}', start))
-    expect(block).toContain('--safe-top: max(env(safe-area-inset-top, 0px), 54px)')
+    // used to leave the WAVE · 성문 · KILL bar and the tool rail under the island;
+    // the floor is the island height and no more, so the board keeps its height
+    expect(phoneBlock('--safe-top')).toContain(
+      '--safe-top: max(env(safe-area-inset-top, 0px), 48px)',
+    )
+  })
+
+  it('fills the whole usable box on phone-width screens — no side pillars', () => {
+    // a 9:16 box inside a taller phone screen left black pillars down both sides
+    // plus the bezel ring (5u a side), so the board read as framed, not full
+    const block = phoneBlock('width: var(--avail-w)')
+    expect(block).toContain('width: var(--avail-w)')
+    expect(block).toContain('height: var(--avail-h)')
+    expect(block).toContain('box-shadow: none')
+    // the box is not centred inside #app: stretch leaves no sub-pixel sliver
+    expect(block).toContain('place-items: stretch')
+  })
+
+  it('keeps the 9:16 arcade cabinet on desktop and tablet', () => {
+    // the phone override comes later in the sheet, so the base rule (and its
+    // 9:16 box plus stepped bezel) is what every wider surface gets
+    const stage = rule('#stage')
+    expect(stage).toContain('width: min(var(--avail-w), calc(var(--avail-h) * 9 / 16))')
+    expect(stage).toContain('box-shadow:')
+    // the base rule comes first and the phone override later, so it wins on phones
+    expect(css.indexOf('#stage {')).toBeLessThan(css.indexOf('width: var(--avail-w)'))
   })
 
   it('pads the stage top by the forced inset and carries the HUD with it', () => {

@@ -86,7 +86,10 @@ export class Renderer {
   /**
    * Fits the display canvas. The backing store is a whole-number multiple of
    * the dot canvas so no dot is ever a fraction of a pixel, and CSS scales the
-   * result to the stage box.
+   * result to the stage box. The canvas has no ratio of its own: it takes the
+   * stage's width and height as they come, so a phone's full-width stage is
+   * covered edge to edge and a desktop's 9:16 stage is respected by the stage
+   * rule, not by a letterbox painted here.
    */
   resize(cssWidth: number, cssHeight: number, dpr: number): void {
     const wanted = cssWidth * Math.min(dpr, 2.5)
