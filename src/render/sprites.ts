@@ -61,6 +61,40 @@ export const BOSS_PALETTE: DotPalette = {
   h: '#f7f0dc',
 }
 
+export const GOBLIN_WARRIOR_PALETTE: DotPalette = {
+  o: '#0a1408',
+  g: '#7ce87f',
+  d: '#2f6b3c',
+  e: '#f6ffe9',
+  r: '#ff3355',
+  m: '#9aa5b3',
+  n: '#4d5661',
+  k: '#d5dee8',
+  s: '#6b4423',
+  b: '#c08442',
+}
+
+export const GOBLIN_WIZARD_PALETTE: DotPalette = {
+  o: '#150c1e',
+  p: '#9a76ff',
+  d: '#42297f',
+  c: '#5ee7ff',
+  e: '#f2f6ff',
+  w: '#3b3f4a',
+}
+
+export const UNDEAD_KNIGHT_PALETTE: DotPalette = {
+  o: '#0b0d14',
+  m: '#7a8492',
+  n: '#454e5b',
+  k: '#b6c2d1',
+  e: '#9dffe8',
+  g: '#6b7c5e',
+  b: '#cfdae8',
+  w: '#ffffff',
+  r: '#c0392b',
+}
+
 export const BALL_PALETTES: Record<BallSkin, DotPalette> = {
   // 1 outline, 2 body, 3 highlight, 4 shade
   steel: { 1: '#22405c', 2: '#cfdcea', 3: '#ffffff', 4: '#89a4c0' },
@@ -268,6 +302,248 @@ const BOSS_HALF = [
   '................',
 ]
 
+/**
+ * Stamps a small overlay map onto a body map: every non-transparent cell of
+ * the overlay replaces the cell underneath, so equipment (an axe, a staff, a
+ * greatsword) can sit off-centre on an otherwise mirrored body.
+ */
+export function stampMap(base: string[], overlay: string[], ox: number, oy: number): string[] {
+  const out = base.map((row) => row.split(''))
+  for (let y = 0; y < overlay.length; y++) {
+    const line = overlay[y]
+    const ty = oy + y
+    if (ty < 0 || ty >= out.length) continue
+    for (let x = 0; x < line.length; x++) {
+      const ch = line[x]
+      if (ch === '.' || ch === ' ') continue
+      const tx = ox + x
+      if (tx < 0 || tx >= out[ty].length) continue
+      out[ty][tx] = ch
+    }
+  }
+  return out.map((row) => row.join(''))
+}
+
+/** Goblin warrior body, 16 x 18: steel helm, red eyes, thick outline. */
+const WARRIOR_A_BODY = mirrorHalf([
+  '...ooooo',
+  '..okkkkk',
+  '..omkkkk',
+  '..ommmmm',
+  '..onnnnn',
+  '..odgggg',
+  '..ogeegg',
+  '..ogergg',
+  '..oggggg',
+  '..ogeeeg',
+  '.ooggggg',
+  '.omggggg',
+  'ommmgggg',
+  'ommmgggg',
+  '.ommgggg',
+  '..oggggo',
+  '..oggggo',
+  '..onnnno',
+])
+
+const WARRIOR_B_BODY = mirrorHalf([
+  '...ooooo',
+  '..okkkkk',
+  '..omkkkk',
+  '..ommmmm',
+  '..onnnnn',
+  '..odgggg',
+  '..ogeegg',
+  '..ogergg',
+  '..oggggg',
+  '..ogeeeg',
+  '.ooggggg',
+  '.omggggg',
+  'ommmgggg',
+  'ommmgggg',
+  '.ommgggg',
+  '..oggggg',
+  '...ogggo',
+  '...onngo',
+])
+
+/** Round steel shield with a rim and a boss, stamped on the left arm. */
+const WARRIOR_SHIELD = [
+  '.ooo.',
+  'okmko',
+  'okmko',
+  'okmko',
+  'okmko',
+  '.omo.',
+  '..o..',
+]
+
+/** War axe raised over the right shoulder: a wide bright head on a haft. */
+const WARRIOR_AXE = [
+  '.oooo.',
+  'okkkko',
+  'okmmko',
+  'ommmmo',
+  '.oooo.',
+  '..bo..',
+  '..bo..',
+  '..bo..',
+  '..bo..',
+  '..bo..',
+  '..bo..',
+  '..oo..',
+]
+
+const GOBLIN_WARRIOR_A = stampMap(
+  stampMap(WARRIOR_A_BODY, WARRIOR_SHIELD, 0, 11),
+  WARRIOR_AXE,
+  11,
+  5,
+)
+
+const GOBLIN_WARRIOR_B = stampMap(
+  stampMap(WARRIOR_B_BODY, WARRIOR_SHIELD, 0, 10),
+  WARRIOR_AXE,
+  11,
+  6,
+)
+
+/** Hooded purple robe, cyan visor: 16 x 18, mirrored for the hood. */
+const WIZARD_A_BODY = mirrorHalf([
+  '.....ooo',
+  '....oppp',
+  '...opppp',
+  '...opppp',
+  '...opdpp',
+  '...opddd',
+  '...opdcc',
+  '...opdce',
+  '...opddd',
+  '...opppp',
+  '..oppppp',
+  '..opdppp',
+  '..oppccc',
+  '..oppppp',
+  '.opppppp',
+  '.oppdppp',
+  '.opppppp',
+  '.odddddd',
+])
+
+const WIZARD_B_BODY = mirrorHalf([
+  '.....ooo',
+  '....oppp',
+  '...opppp',
+  '...opppp',
+  '...opdpp',
+  '...opddd',
+  '...opdcc',
+  '...opdce',
+  '...opddd',
+  '...opppp',
+  '..oppppp',
+  '..opdppp',
+  '..oppccc',
+  '..oppppp',
+  '.opppppp',
+  '.oppdppp',
+  '.opppppp',
+  '.odddddd',
+])
+
+/** Staff: a cyan orb over a wooden haft, stamped just outside the robe. */
+const WIZARD_STAFF = [
+  '.oo.',
+  'occo',
+  'occo',
+  '.oo.',
+  '..w.',
+  '..w.',
+  '..w.',
+  '..w.',
+  '..w.',
+  '..w.',
+  '..o.',
+]
+
+const GOBLIN_WIZARD_A = stampMap(WIZARD_A_BODY, WIZARD_STAFF, 12, 4)
+const GOBLIN_WIZARD_B = stampMap(WIZARD_B_BODY, WIZARD_STAFF, 12, 5)
+
+/** Great helm, glowing visor and pauldrons of the undead knight: 20 x 22. */
+const KNIGHT_A_HALF = [
+  '......oooo',
+  '....oommmm',
+  '...omkkmmm',
+  '...ommmmmm',
+  '...onnnnnn',
+  '...oneeeen',
+  '...onnnnnn',
+  '...ogggggg',
+  '..oommmmmm',
+  '.ommmmmmmm',
+  'ommmmmmmmm',
+  'ommkkmmmmm',
+  'ommmmmmmmr',
+  'onnnmmmmmr',
+  'onnnmmmmmr',
+  '.onnmmmmmr',
+  '.onnnmmmmm',
+  '..oommmmmm',
+  '....onnnn.',
+  '....onnnn.',
+  '....onnnn.',
+  '....oonnn.',
+]
+
+const KNIGHT_B_HALF = [
+  '......oooo',
+  '....oommmm',
+  '...omkkmmm',
+  '...ommmmmm',
+  '...onnnnnn',
+  '...oneeeen',
+  '...onnnnnn',
+  '...ogggggg',
+  '..oommmmmm',
+  '.ommmmmmmm',
+  'ommmmmmmmm',
+  'ommkkmmmmm',
+  'ommmmmmmmr',
+  'onnnmmmmmr',
+  'onnnmmmmmr',
+  '.onnmmmmmr',
+  '.onnnmmmmm',
+  '..oommmmmm',
+  '...oonnnn.',
+  '...oonnnn.',
+  '....onnnn.',
+  '....oonnn.',
+]
+
+/** Greatsword, blade up, held in the right gauntlet. */
+const KNIGHT_SWORD = [
+  '.oo.',
+  'obbo',
+  'obbo',
+  'obbo',
+  'obbo',
+  'obbo',
+  'obbo',
+  'oooo',
+  '.oo.',
+  '.oo.',
+]
+
+/**
+ * The halves are padded by two dots before mirroring, so the 20 x 22 body sits
+ * on a 24-dot canvas with room for the greatsword beside the right pauldron.
+ */
+const KNIGHT_A_BODY = mirrorHalf(KNIGHT_A_HALF.map((row) => '..' + row))
+const KNIGHT_B_BODY = mirrorHalf(KNIGHT_B_HALF.map((row) => '..' + row))
+
+const UNDEAD_KNIGHT_A = stampMap(KNIGHT_A_BODY, KNIGHT_SWORD, 20, 3)
+const UNDEAD_KNIGHT_B = stampMap(KNIGHT_B_BODY, KNIGHT_SWORD, 20, 4)
+
 const BOSS_A = mirrorHalf(BOSS_HALF)
 
 const BOSS_B = mirrorHalf(
@@ -415,6 +691,9 @@ const MONSTER_MAPS: Record<MonsterType, { maps: string[][]; palette: DotPalette;
     scout: { maps: [SCOUT_A, SCOUT_B], palette: SCOUT_PALETTE, fps: 8 },
     orc: { maps: [ORC_A, ORC_B], palette: ORC_PALETTE, fps: 3.2 },
     boss: { maps: [BOSS_A, BOSS_B], palette: BOSS_PALETTE, fps: 2.6 },
+    goblin_warrior: { maps: [GOBLIN_WARRIOR_A, GOBLIN_WARRIOR_B], palette: GOBLIN_WARRIOR_PALETTE, fps: 3.8 },
+    goblin_wizard: { maps: [GOBLIN_WIZARD_A, GOBLIN_WIZARD_B], palette: GOBLIN_WIZARD_PALETTE, fps: 3.4 },
+    undead_knight: { maps: [UNDEAD_KNIGHT_A, UNDEAD_KNIGHT_B], palette: UNDEAD_KNIGHT_PALETTE, fps: 2.8 },
   }
 
 /**
@@ -426,7 +705,7 @@ export function buildSpriteLibrary(
   factory: PixelSpriteFactory = new PixelSpriteFactory(),
 ): SpriteLibrary {
   const monsters = {} as Record<MonsterType, MonsterArt>
-  for (const type of ['goblin', 'scout', 'orc', 'boss'] as MonsterType[]) {
+  for (const type of Object.keys(MONSTER_MAPS) as MonsterType[]) {
     const spec = MONSTER_MAPS[type]
     spec.maps.forEach((map, index) => factory.define(`${type}_${index}`, map, spec.palette))
     const frames = spec.maps.map((_, index) => factory.get(`${type}_${index}`))

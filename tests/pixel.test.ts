@@ -216,13 +216,24 @@ describe('procedural art', () => {
   it('builds every sprite without a ragged map or missing palette key', () => {
     const { factory } = makeFactory()
     const art = buildSpriteLibrary(factory)
-    expect(Object.keys(art.monsters).sort()).toEqual(['boss', 'goblin', 'orc', 'scout'])
+    expect(Object.keys(art.monsters).sort()).toEqual([
+      'boss',
+      'goblin',
+      'goblin_warrior',
+      'goblin_wizard',
+      'orc',
+      'scout',
+      'undead_knight',
+    ])
     expect(art.monsters.boss.frames[0].w).toBe(32)
     expect(art.monsters.goblin.frames[0].w).toBe(16)
+    expect(art.monsters.goblin_warrior.frames[0].w).toBe(16)
+    expect(art.monsters.goblin_wizard.frames[0].w).toBe(16)
+    expect(art.monsters.undead_knight.frames[0].w).toBe(24)
     expect(art.balls.steel.w).toBe(8)
     expect(art.portal.length).toBe(4)
     expect(art.flame.length).toBe(4)
-    expect(art.factory.size()).toBeGreaterThan(20)
+    expect(art.factory.size()).toBeGreaterThan(30)
   })
 
   it('gives each element its own ball palette', () => {
