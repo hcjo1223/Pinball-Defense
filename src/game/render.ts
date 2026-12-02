@@ -1,10 +1,21 @@
+/**
+ * Pixel renderer.
+ *
+ * The game is simulated in the 450 x 800 logical space, but every frame is
+ * painted into a 225 x 400 offscreen "dot" canvas and then scaled up with
+ * nearest-neighbour sampling (`imageSmoothingEnabled = false`, integer backing
+ * store, `image-rendering: pixelated` in CSS). All positions are snapped to the
+ * dot grid before they reach a draw call, so the art stays crisp at any size.
+ *
+ * Art sources live in `./sprites` (dot maps) and `./tiles` (terrain), and the
+ * static board is cached in `./tiles`' `paintBoard`.
+ */
 import {
   FLIPPER_LEFT,
   FLIPPER_RIGHT,
   GATE,
-  GUIDES,
   H,
-  PATH_INFO,
+  MACHINE_SLOTS,
   PLAY,
   SPAWN,
   W,
@@ -12,843 +23,591 @@ import {
 import type { Flipper } from './flipper'
 import type { Game } from './game'
 import type { World } from './world'
+import { blend } from './color'
+import {
+  DOT_H,
+  DOT_W,
+  dotDisc,
+  dotLine,
+  dotRing,
+  fillDots,
+  snap,
+  toDots,
+} from '../render/pixels'
+import { blitSprite } from '../render/SpriteSheet'
+import { ballSkin, buildSpriteLibrary, type SpriteLibrary } from '../render/sprites'
+import { CASTLE_TOP, GATE_DOTS, drawSlot, paintBoard } from '../render/tiles'
 
 const C = {
-  bg0: '#0a0f22',
-  bg1: '#131a38',
-  bg2: '#070a16',
-  rail: '#3ad4ff',
-  railDim: 'rgba(58, 212, 255, 0.22)',
+  iron: '#0b1220',
   stone: '#2b3a63',
   stoneLit: '#5b7bb8',
-  ink: '#e9f3ff',
+  torch: '#ffb347',
+  wood: '#6b4526',
+  woodLit: '#8a5c33',
+  woodDark: '#3f2714',
+  rubber: '#e23b4a',
+  rubberLit: '#ff6b78',
+  metal: '#3f7fae',
+  metalLit: '#8fd8f6',
+  ink: '#0a0f1e',
 }
 
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const radius = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2)
-  ctx.beginPath()
-  ctx.moveTo(x + radius, y)
-  ctx.lineTo(x + w - radius, y)
-  ctx.quadraticCurveTo(x + w, y, x + w, y + radius)
-  ctx.lineTo(x + w, y + h - radius)
-  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h)
-  ctx.lineTo(x + radius, y + h)
-  ctx.quadraticCurveTo(x, y + h, x, y + h - radius)
-  ctx.lineTo(x, y + radius)
-  ctx.quadraticCurveTo(x, y, x + radius, y)
-  ctx.closePath()
-}
+/** Angle quantisation for flippers: 96 steps keeps the staircase tidy. */
+const FLIPPER_STEP = (Math.PI * 2) / 96
 
-function mix(a: string, b: string, t: number): string {
-  const pa = parseInt(a.slice(1), 16)
-  const pb = parseInt(b.slice(1), 16)
-  const ar = (pa >> 16) & 255
-  const ag = (pa >> 8) & 255
-  const ab = pa & 255
-  const br = (pb >> 16) & 255
-  const bg = (pb >> 8) & 255
-  const bb = pb & 255
-  const r = Math.round(ar + (br - ar) * t)
-  const g = Math.round(ag + (bg - ag) * t)
-  const bl = Math.round(ab + (bb - ab) * t)
-  return `rgb(${r}, ${g}, ${bl})`
-}
-
-/**
- * Canvas renderer. Everything is drawn in the 450x800 logical space; the
- * backing store is scaled for the device pixel ratio by `resize()`.
- */
 export class Renderer {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
-  private scale = 1
+  private pixel: HTMLCanvasElement
+  private pctx: CanvasRenderingContext2D
   private bg: HTMLCanvasElement | null = null
+  private art: SpriteLibrary
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('2D canvas context is not available')
     this.ctx = ctx
+
+    this.pixel = document.createElement('canvas')
+    this.pixel.width = DOT_W
+    this.pixel.height = DOT_H
+    const pctx = this.pixel.getContext('2d')
+    if (!pctx) throw new Error('2D canvas context is not available')
+    this.pctx = pctx
+    this.pctx.imageSmoothingEnabled = false
+    this.art = buildSpriteLibrary()
   }
 
+  /**
+   * Fits the display canvas. The backing store is a whole-number multiple of
+   * the dot canvas so no dot is ever a fraction of a pixel, and CSS scales the
+   * result to the stage box.
+   */
   resize(cssWidth: number, cssHeight: number, dpr: number): void {
-    const scale = Math.max(0.5, (cssWidth / W) * Math.min(dpr, 2.5))
-    this.scale = scale
-    this.canvas.width = Math.round(W * scale)
-    this.canvas.height = Math.round(H * scale)
+    const wanted = cssWidth * Math.min(dpr, 2.5)
+    const factor = Math.max(1, Math.round(wanted / DOT_W))
+    this.canvas.width = DOT_W * factor
+    this.canvas.height = DOT_H * factor
     this.canvas.style.width = `${cssWidth}px`
     this.canvas.style.height = `${cssHeight}px`
+    this.ctx.imageSmoothingEnabled = false
     this.buildBackground()
   }
 
   private buildBackground(): void {
     const c = document.createElement('canvas')
-    c.width = Math.round(W * this.scale)
-    c.height = Math.round(H * this.scale)
+    c.width = DOT_W
+    c.height = DOT_H
     const g = c.getContext('2d')
-    if (!g) return
-    g.scale(this.scale, this.scale)
-    this.paintBoard(g)
+    if (!g) {
+      this.bg = null
+      return
+    }
+    g.imageSmoothingEnabled = false
+    paintBoard(g)
     this.bg = c
   }
 
-  private paintBoard(g: CanvasRenderingContext2D): void {
-    const grad = g.createLinearGradient(0, 0, 0, H)
-    grad.addColorStop(0, C.bg1)
-    grad.addColorStop(0.45, C.bg0)
-    grad.addColorStop(1, C.bg2)
-    g.fillStyle = grad
-    g.fillRect(0, 0, W, H)
-
-    const glow = g.createRadialGradient(W / 2, H * 0.42, 20, W / 2, H * 0.42, H * 0.55)
-    glow.addColorStop(0, 'rgba(84, 120, 255, 0.18)')
-    glow.addColorStop(1, 'rgba(84, 120, 255, 0)')
-    g.fillStyle = glow
-    g.fillRect(0, 0, W, H)
-
-    // faint grid
-    g.strokeStyle = 'rgba(120, 170, 255, 0.055)'
-    g.lineWidth = 1
-    for (let x = PLAY.left; x <= PLAY.right; x += 30) {
-      g.beginPath()
-      g.moveTo(x, PLAY.top)
-      g.lineTo(x, H)
-      g.stroke()
-    }
-    for (let y = PLAY.top; y <= H; y += 30) {
-      g.beginPath()
-      g.moveTo(PLAY.left, y)
-      g.lineTo(PLAY.right, y)
-      g.stroke()
-    }
-
-    // monster walkways
-    g.setLineDash([5, 9])
-    g.lineWidth = 2
-    for (const path of PATH_INFO) {
-      g.strokeStyle = 'rgba(150, 170, 255, 0.1)'
-      g.beginPath()
-      g.moveTo(path.points[0].x, path.points[0].y)
-      for (let i = 1; i < path.points.length; i++) g.lineTo(path.points[i].x, path.points[i].y)
-      g.stroke()
-    }
-    g.setLineDash([])
-
-    // playfield border
-    g.strokeStyle = C.railDim
-    g.lineWidth = 3
-    roundRect(g, PLAY.left - 2, PLAY.top - 2, PLAY.right - PLAY.left + 4, H - PLAY.top + 2, 16)
-    g.stroke()
-
-    // angled lower guide rails
-    for (const guide of GUIDES) {
-      g.strokeStyle = 'rgba(58, 212, 255, 0.55)'
-      g.lineWidth = 9
-      g.lineCap = 'round'
-      g.beginPath()
-      g.moveTo(guide.ax, guide.ay)
-      g.lineTo(guide.bx, guide.by)
-      g.stroke()
-      g.strokeStyle = 'rgba(180, 240, 255, 0.5)'
-      g.lineWidth = 2.5
-      g.beginPath()
-      g.moveTo(guide.ax, guide.ay)
-      g.lineTo(guide.bx, guide.by)
-      g.stroke()
-    }
-
-    // corner brackets
-    g.strokeStyle = 'rgba(58, 212, 255, 0.5)'
-    g.lineWidth = 2
-    const brackets: [number, number, number, number][] = [
-      [PLAY.left + 8, PLAY.top + 8, 1, 1],
-      [PLAY.right - 8, PLAY.top + 8, -1, 1],
-      [PLAY.left + 8, H - 8, 1, -1],
-      [PLAY.right - 8, H - 8, -1, -1],
-    ]
-    for (const [x, y, sx, sy] of brackets) {
-      g.beginPath()
-      g.moveTo(x, y + sy * 20)
-      g.lineTo(x, y)
-      g.lineTo(x + sx * 20, y)
-      g.stroke()
-    }
-  }
+  // --------------------------------------------------------------- frame ---
 
   draw(game: Game, now: number): void {
-    const ctx = this.ctx
+    const p = this.pctx
+    createTransform(p)
+    p.clearRect(0, 0, DOT_W, DOT_H)
+
     const world = game.world
-    ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0)
-    ctx.clearRect(0, 0, W, H)
+    const shake = this.shakeOffset(world.shake, now)
 
-    const shake = world.shake
-    ctx.save()
-    if (shake > 0.15) {
-      ctx.translate(
-        Math.sin(now * 0.06) * shake * 0.45,
-        Math.cos(now * 0.051) * shake * 0.35,
-      )
-    }
+    p.save()
+    p.translate(shake.x, shake.y)
 
-    if (this.bg) ctx.drawImage(this.bg, 0, 0, W, H)
-    else this.paintBoard(ctx)
+    if (this.bg) p.drawImage(this.bg, 0, 0)
+    else paintBoard(p)
 
-    this.drawPortal(ctx, world, now)
-    this.drawMachines(ctx, world, now)
-    this.drawGate(ctx, world, now)
-    this.drawMonsters(ctx, world, now)
-    this.drawBalls(ctx, world, now)
-    this.drawFlippers(ctx, world, now)
-    this.drawArcs(ctx, world)
-    this.drawParticles(ctx, world)
-    this.drawPopups(ctx, world)
+    this.drawPortal(p, world, now)
+    this.drawSlots(p, world)
+    this.drawGate(p, world, now)
+    this.drawMachines(p, world, now)
+    this.drawMonsters(p, world, now)
+    this.drawBalls(p, world, now)
+    this.drawFlippers(p, world, now)
+    this.drawArcs(p, world)
+    this.drawParticles(p, world)
+    this.drawPopups(p, world)
+    p.restore()
 
-    ctx.restore()
+    this.drawEdgeShade(p)
+    if (game.phase === 'title') this.drawTitleShade(p, now)
+    if (game.hitstop > 0) this.drawHitstop(p)
 
-    if (game.phase === 'title') this.drawTitleVignette(ctx, now)
-    this.drawVignette(ctx)
+    this.present()
   }
 
-  // ------------------------------------------------------------------ pieces
-
-  private drawPortal(
-    ctx: CanvasRenderingContext2D,
-    world: World,
-    now: number,
-  ): void {
-    const pulse = 0.7 + Math.sin(now * 0.003) * 0.3
-    ctx.save()
-    ctx.translate(SPAWN.x, SPAWN.y - 12)
-    const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 80)
-    grad.addColorStop(0, `rgba(255, 94, 168, ${0.32 * pulse})`)
-    grad.addColorStop(0.55, `rgba(139, 107, 255, ${0.16 * pulse})`)
-    grad.addColorStop(1, 'rgba(139, 107, 255, 0)')
-    ctx.fillStyle = grad
-    ctx.beginPath()
-    ctx.ellipse(0, 0, 80, 46, 0, 0, Math.PI * 2)
-    ctx.fill()
-
-    ctx.strokeStyle = `rgba(255, 94, 168, ${0.55 * pulse})`
-    ctx.lineWidth = 2
-    for (let i = 0; i < 3; i++) {
-      const r = 20 + i * 12 + Math.sin(now * 0.004 + i) * 3
-      ctx.beginPath()
-      ctx.ellipse(0, 0, r, r * 0.52, 0, 0, Math.PI * 2)
-      ctx.stroke()
-    }
-
-    ctx.fillStyle = 'rgba(255, 190, 225, 0.85)'
-    ctx.font = '700 9px "Pretendard", system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText('SPAWN', 0, -34)
-
-    // active spawns still queued this wave
-    if (world.wave > 0 && world.spawnQueue.length > 0) {
-      ctx.fillStyle = 'rgba(255, 160, 210, 0.75)'
-      ctx.font = '700 8px "Pretendard", system-ui, sans-serif'
-      ctx.fillText(`+${world.spawnQueue.length}`, 0, 12)
-    }
-    ctx.restore()
+  private present(): void {
+    const ctx = this.ctx
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.imageSmoothingEnabled = false
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    ctx.drawImage(this.pixel, 0, 0, this.canvas.width, this.canvas.height)
   }
 
-  private drawMachines(ctx: CanvasRenderingContext2D, world: World, now: number): void {
+  /** Screen shake quantised to whole dots (never more than two). */
+  private shakeOffset(shake: number, now: number): { x: number; y: number } {
+    if (shake < 0.6) return { x: 0, y: 0 }
+    const amp = Math.min(2, Math.ceil(shake / 4))
+    return {
+      x: Math.max(-2, Math.min(2, Math.round(Math.sin(now * 0.06) * amp))),
+      y: Math.max(-2, Math.min(2, Math.round(Math.cos(now * 0.051) * amp))),
+    }
+  }
+
+  // ------------------------------------------------------------- pieces ----
+
+  private drawPortal(p: CanvasRenderingContext2D, world: World, now: number): void {
+    const cx = snap(SPAWN.x)
+    const cy = snap(SPAWN.y - 14)
+    const pulse = 0.6 + Math.sin(now * 0.003) * 0.4
+
+    // spawn flash: the queue tells us when the next monster drops
+    let flash = 0
+    if (world.spawnQueue.length > 0) {
+      const wait = world.spawnQueue[0].at - world.waveElapsed
+      if (wait < 0.28) flash = 1 - Math.max(0, wait) / 0.28
+    }
+
+    p.globalAlpha = 0.32 + pulse * 0.3
+    dotRing(p, cx, cy, 22 + pulse * 2, 13 + pulse, 36)
+    p.globalAlpha = 0.5
+    dotRing(p, cx, cy, 15, 9, 30)
+    p.globalAlpha = 1
+
+    this.art.portal.blit(p, now / 1000, cx, cy)
+
+    if (flash > 0) {
+      p.globalAlpha = 0.25 + flash * 0.5
+      p.fillStyle = '#ffd6ff'
+      dotRing(p, cx, cy, 12 + flash * 16, 8 + flash * 11, 40)
+      p.globalAlpha = 1
+    }
+
+    // remaining spawns this wave, as a tiny pixel tally
+    const remaining = world.spawnQueue.length
+    if (world.wave > 0 && remaining > 0) {
+      p.fillStyle = 'rgba(255, 214, 255, 0.8)'
+      const digits = String(remaining)
+      const font = '6px "Galmuri11", "DungGeunMo", monospace'
+      p.font = font
+      p.textAlign = 'center'
+      p.fillText(digits, cx, cy + 13)
+    }
+  }
+
+  private drawSlots(p: CanvasRenderingContext2D, world: World): void {
+    for (const slot of MACHINE_SLOTS) {
+      const occupied = world.machines.some((m) => m.x === slot.x && m.y === slot.y)
+      drawSlot(p, snap(slot.x), snap(slot.y), occupied)
+    }
+  }
+
+  private drawGate(p: CanvasRenderingContext2D, world: World, now: number): void {
+    const ratio = Math.max(0, world.gate.hp / world.gate.maxHp)
+    const stage = ratio > 0.5 ? 0 : ratio > 0.25 ? 1 : 2
+    const { left, right, top, bottom } = GATE_DOTS
+    const flash = world.gate.flash
+
+    // door planks
+    const innerLeft = left + 2
+    const innerRight = right - 2
+    const innerTop = top + 7
+    for (let x = innerLeft; x < innerRight; x += 4) {
+      p.fillStyle = (x / 4) % 2 === 0 ? C.wood : C.woodLit
+      p.fillRect(x, innerTop, 3, bottom - innerTop)
+      p.fillStyle = C.woodDark
+      p.fillRect(x + 3, innerTop, 1, bottom - innerTop)
+    }
+
+    // iron bands
+    p.fillStyle = C.iron
+    for (const y of [innerTop + 4, innerTop + 16, innerTop + 26]) {
+      p.fillRect(innerLeft, y, innerRight - innerLeft, 2)
+    }
+    p.fillStyle = '#3c4a68'
+    for (const y of [innerTop + 4, innerTop + 16, innerTop + 26]) {
+      p.fillRect(innerLeft + 2, y, innerRight - innerLeft - 4, 1)
+    }
+
+    // damage: 50% -> cracks, 25% -> holes and broken planks
+    if (stage >= 1) {
+      p.fillStyle = C.ink
+      dotLine(p, innerLeft + 6, innerTop + 2, innerLeft + 12, innerTop + 13, 1)
+      dotLine(p, innerRight - 9, innerTop + 9, innerRight - 4, innerTop + 20, 1)
+      // a split plank
+      fillDots(p, innerLeft + 9, innerTop + 6, 3, 5)
+      p.fillStyle = C.woodDark
+      fillDots(p, innerLeft + 9, innerTop + 11, 2, 2)
+    }
+    if (stage >= 2) {
+      p.fillStyle = C.ink
+      fillDots(p, innerLeft, innerTop + 1, 9, 9)
+      fillDots(p, innerRight - 10, innerTop + 14, 10, 11)
+      fillDots(p, innerLeft + 13, innerTop + 22, 7, 3)
+      // splintered plank ends framing the holes
+      p.fillStyle = C.woodDark
+      fillDots(p, innerLeft + 8, innerTop + 4, 2, 6)
+      fillDots(p, innerRight - 12, innerTop + 18, 2, 7)
+      fillDots(p, innerLeft + 12, innerTop + 20, 3, 2)
+    }
+
+    // rim highlight, brighter right after a hit
+    p.fillStyle = stage === 0 ? '#5b7bb8' : stage === 1 ? '#c78a4a' : '#d6604f'
+    p.fillRect(innerLeft, innerTop, innerRight - innerLeft, 1)
+    if (flash > 0.05) {
+      p.globalAlpha = Math.min(0.8, flash)
+      p.fillStyle = '#ffffff'
+      p.fillRect(innerLeft, innerTop, innerRight - innerLeft, 1)
+      p.fillRect(innerLeft, innerTop, 1, bottom - innerTop)
+      p.fillRect(innerRight - 1, innerTop, 1, bottom - innerTop)
+      p.globalAlpha = 1
+    }
+
+    // crest
+    const crestColor = stage === 0 ? '#6fd0f0' : stage === 1 ? '#ffb347' : '#ff6b7a'
+    p.fillStyle = crestColor
+    fillDots(p, GATE_DOTS.cx - 2, bottom - 8, 4, 2)
+    fillDots(p, GATE_DOTS.cx - 1, bottom - 6, 2, 3)
+
+    // torches flanking the gate, mounted on the wall's battlements
+    const flameFrame = Math.floor(now / 140) % 4
+    const torchY = CASTLE_TOP - 5
+    for (const tx of [58, 167]) {
+      p.fillStyle = '#2a1a24'
+      p.fillRect(tx - 1, torchY + 4, 3, 6)
+      p.fillStyle = '#4a3320'
+      p.fillRect(tx - 2, torchY + 3, 5, 1)
+      p.globalAlpha = 0.55 + Math.sin(now * 0.017 + tx) * 0.2
+      p.fillStyle = 'rgba(255, 178, 88, 0.6)'
+      dotDisc(p, tx, torchY, 6)
+      p.globalAlpha = 1
+      blitSprite(p, this.art.torch.frames[flameFrame].sprite, tx, torchY - 2)
+    }
+  }
+
+  private drawMachines(p: CanvasRenderingContext2D, world: World, now: number): void {
     for (const machine of world.machines) {
+      const x = snap(machine.x)
+      const y = snap(machine.y)
       const flash = machine.flash
-      ctx.save()
-      ctx.translate(machine.x, machine.y)
       switch (machine.type) {
         case 'bumper': {
-          const r = machine.r
-          const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.9)
-          glow.addColorStop(0, `rgba(94, 231, 255, ${0.22 + flash * 0.5})`)
-          glow.addColorStop(1, 'rgba(94, 231, 255, 0)')
-          ctx.fillStyle = glow
-          ctx.beginPath()
-          ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2)
-          ctx.fill()
-
-          ctx.beginPath()
-          ctx.arc(0, 0, r, 0, Math.PI * 2)
-          const body = ctx.createRadialGradient(-r * 0.3, -r * 0.4, 2, 0, 0, r)
-          body.addColorStop(0, '#d8fbff')
-          body.addColorStop(0.45, mix('#4fc9ef', '#ffffff', flash))
-          body.addColorStop(1, '#1b4f78')
-          ctx.fillStyle = body
-          ctx.fill()
-          ctx.lineWidth = 2
-          ctx.strokeStyle = `rgba(200, 250, 255, ${0.5 + flash * 0.5})`
-          ctx.stroke()
-
-          ctx.beginPath()
-          ctx.arc(0, 0, r * 0.46, 0, Math.PI * 2)
-          ctx.fillStyle = `rgba(255, 255, 255, ${0.35 + flash * 0.6})`
-          ctx.fill()
+          const sprite =
+            flash > 0.66 ? this.art.bumper[2] : flash > 0.33 ? this.art.bumper[1] : this.art.bumper[0]
+          if (flash > 0.02) {
+            p.globalAlpha = 0.25 + flash * 0.5
+            p.fillStyle = '#9fe9ff'
+            dotRing(p, x, y, 11 + (1 - flash) * 14, 11 + (1 - flash) * 14, 40)
+            p.globalAlpha = 1
+          }
+          blitSprite(p, sprite, x, y)
+          // hub + bolts so the bumper reads as hardware, not a loose ball
+          p.fillStyle = '#0b1d2e'
+          dotRing(p, x, y, 5, 5, 16)
+          p.fillStyle = '#ffffff'
+          p.fillRect(x, y, 1, 1)
+          p.fillStyle = '#8fd8f6'
+          p.fillRect(x - 7, y, 1, 1)
+          p.fillRect(x + 7, y, 1, 1)
+          p.fillRect(x, y - 7, 1, 1)
+          p.fillRect(x, y + 7, 1, 1)
           break
         }
         case 'coil': {
-          const r = machine.r
-          ctx.rotate(now * 0.0009 + machine.phase)
-          ctx.beginPath()
-          for (let i = 0; i < 6; i++) {
-            const a = (i / 6) * Math.PI * 2
-            const x = Math.cos(a) * r
-            const y = Math.sin(a) * r
-            if (i === 0) ctx.moveTo(x, y)
-            else ctx.lineTo(x, y)
+          blitSprite(p, this.art.coil, x, y)
+          const spin = Math.floor(now / 90 + machine.phase * 10) % 4
+          p.globalAlpha = 0.55
+          blitSprite(p, this.art.bolt, x, y)
+          p.globalAlpha = 1
+          if (flash > 0.02) {
+            p.globalAlpha = 0.6 + flash * 0.4
+            blitSprite(p, this.art.bolt, x + (spin % 2 === 0 ? 1 : -1), y - 1)
+            p.fillStyle = '#e8e2ff'
+            p.fillRect(x - 5 + spin, y - 6, 1, 1)
+            p.fillRect(x + 4 - spin, y + 5, 1, 1)
+            p.globalAlpha = 1
           }
-          ctx.closePath()
-          ctx.fillStyle = `rgba(70, 110, 220, ${0.5 + flash * 0.4})`
-          ctx.fill()
-          ctx.strokeStyle = flash > 0.05 ? '#ffffff' : '#9ad8ff'
-          ctx.lineWidth = 2
-          ctx.stroke()
-
-          ctx.beginPath()
-          ctx.moveTo(-5, -7)
-          ctx.lineTo(3, -1)
-          ctx.lineTo(-3, 1)
-          ctx.lineTo(5, 8)
-          ctx.strokeStyle = '#dff4ff'
-          ctx.lineWidth = 2.4
-          ctx.stroke()
+          p.fillStyle = flash > 0.1 ? '#ffffff' : '#c9c0ff'
+          p.fillRect(x, y, 1, 1)
           break
         }
         case 'furnace': {
-          const r = machine.r
-          const pulse = 0.6 + Math.sin(now * 0.006 + machine.phase) * 0.4
-          const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 2)
-          glow.addColorStop(0, `rgba(255, 140, 60, ${0.3 + flash * 0.4})`)
-          glow.addColorStop(1, 'rgba(255, 140, 60, 0)')
-          ctx.fillStyle = glow
-          ctx.beginPath()
-          ctx.arc(0, 0, r * 2, 0, Math.PI * 2)
-          ctx.fill()
-
-          roundRect(ctx, -r * 0.8, -r * 0.8, r * 1.6, r * 1.6, 6)
-          ctx.fillStyle = '#3a2130'
-          ctx.fill()
-          ctx.strokeStyle = `rgba(255, 150, 80, ${0.5 + pulse * 0.4})`
-          ctx.lineWidth = 2
-          ctx.stroke()
-
-          ctx.beginPath()
-          ctx.moveTo(0, r * 0.5)
-          ctx.quadraticCurveTo(-r * 0.55, 0, 0, -r * 0.65)
-          ctx.quadraticCurveTo(r * 0.55, 0, 0, r * 0.5)
-          ctx.fillStyle = `rgba(255, ${150 + Math.round(pulse * 60)}, 60, 0.9)`
-          ctx.fill()
-          break
-        }
-        case 'accelerator': {
-          const r = machine.r
-          roundRect(ctx, -r, -r * 0.62, r * 2, r * 1.24, 6)
-          ctx.fillStyle = `rgba(40, 90, 150, ${0.55 + flash * 0.4})`
-          ctx.fill()
-          ctx.strokeStyle = flash > 0.05 ? '#ffffff' : 'rgba(94, 231, 255, 0.7)'
-          ctx.lineWidth = 2
-          ctx.stroke()
-          ctx.strokeStyle = 'rgba(220, 250, 255, 0.9)'
-          ctx.lineWidth = 2.4
-          for (let i = -1; i <= 1; i++) {
-            ctx.beginPath()
-            ctx.moveTo(i * 7 - 3, -r * 0.42)
-            ctx.lineTo(i * 7 + 2, 0)
-            ctx.lineTo(i * 7 - 3, r * 0.42)
-            ctx.stroke()
+          blitSprite(p, this.art.furnace, x, y)
+          const frame = Math.floor(now / 120 + machine.phase * 6) % 4
+          const mouthY = y + 1
+          for (const offset of [-5, 0, 5]) {
+            const f = (frame + (offset === 0 ? 0 : offset < 0 ? 1 : 3)) % 4
+            blitSprite(p, this.art.flame.frames[f].sprite, x + offset, mouthY)
+          }
+          if (flash > 0.05) {
+            p.globalAlpha = 0.5 * flash
+            p.fillStyle = '#ffb347'
+            dotDisc(p, x, y, 8)
+            p.globalAlpha = 1
           }
           break
         }
+        case 'accelerator': {
+          blitSprite(p, this.art.accelerator, x, y)
+          const t = (now / 90 + machine.phase * 20) % 3
+          for (let i = 0; i < 3; i++) {
+            const phase = Math.floor((t + i) % 3)
+            const ax = x + (i - 1) * 4
+            const ay = y + 3 - phase * 3
+            p.globalAlpha = 0.45 + phase * 0.2
+            blitSprite(p, this.art.arrow, ax, ay)
+          }
+          p.globalAlpha = 1
+          break
+        }
       }
-      ctx.restore()
     }
   }
 
-  private drawGate(ctx: CanvasRenderingContext2D, world: World, now: number): void {
-    const ratio = Math.max(0, world.gate.hp / world.gate.maxHp)
-    const shakeT = world.gate.flash
-    const cx = GATE.cx
-    const top = GATE.top
-    const halfW = GATE.halfW
-    const baseY = GATE.bottom
-
-    ctx.save()
-    ctx.translate(cx + (shakeT > 0 ? Math.sin(now * 0.3) * shakeT * 2.5 : 0), 0)
-
-    // gate light
-    const glow = ctx.createRadialGradient(0, top + 24, 4, 0, top + 24, 110)
-    const tone = ratio > 0.5 ? '94, 231, 255' : ratio > 0.25 ? '255, 179, 71' : '255, 94, 94'
-    glow.addColorStop(0, `rgba(${tone}, ${0.22 + shakeT * 0.25})`)
-    glow.addColorStop(1, `rgba(${tone}, 0)`)
-    ctx.fillStyle = glow
-    ctx.beginPath()
-    ctx.ellipse(0, top + 20, 110, 62, 0, 0, Math.PI * 2)
-    ctx.fill()
-
-    // arch
-    ctx.beginPath()
-    ctx.moveTo(-halfW, baseY)
-    ctx.lineTo(-halfW, top + 22)
-    ctx.quadraticCurveTo(-halfW, top, 0, top)
-    ctx.quadraticCurveTo(halfW, top, halfW, top + 22)
-    ctx.lineTo(halfW, baseY)
-    ctx.closePath()
-    const stone = ctx.createLinearGradient(0, top, 0, baseY)
-    stone.addColorStop(0, mix('#4b5f8f', '#8a5566', 1 - ratio))
-    stone.addColorStop(1, '#1b2237')
-    ctx.fillStyle = stone
-    ctx.fill()
-    ctx.strokeStyle = `rgba(${tone}, ${0.7 + shakeT * 0.3})`
-    ctx.lineWidth = 3
-    ctx.stroke()
-
-    // arch stones
-    ctx.strokeStyle = 'rgba(10, 14, 28, 0.55)'
-    ctx.lineWidth = 1.6
-    for (let i = 1; i < 4; i++) {
-      const y = top + 12 + i * 13
-      ctx.beginPath()
-      ctx.moveTo(-halfW + 3, y)
-      ctx.lineTo(halfW - 3, y)
-      ctx.stroke()
-    }
-    for (let i = -1; i <= 1; i++) {
-      ctx.beginPath()
-      ctx.moveTo(i * 20, top + 8)
-      ctx.lineTo(i * 20, baseY - 4)
-      ctx.stroke()
-    }
-
-    // portcullis
-    ctx.save()
-    ctx.beginPath()
-    ctx.moveTo(-halfW + 8, baseY)
-    ctx.lineTo(-halfW + 8, top + 30)
-    ctx.quadraticCurveTo(-halfW + 8, top + 14, 0, top + 14)
-    ctx.quadraticCurveTo(halfW - 8, top + 14, halfW - 8, top + 30)
-    ctx.lineTo(halfW - 8, baseY)
-    ctx.closePath()
-    ctx.clip()
-    ctx.fillStyle = 'rgba(5, 8, 18, 0.75)'
-    ctx.fillRect(-halfW, top, halfW * 2, baseY - top)
-    ctx.globalAlpha = 0.4 + Math.sin(now * 0.004) * 0.12
-    ctx.strokeStyle = `rgba(${tone}, 0.8)`
-    ctx.lineWidth = 2
-    for (let x = -halfW + 12; x < halfW - 6; x += 11) {
-      ctx.beginPath()
-      ctx.moveTo(x, top + 20)
-      ctx.lineTo(x, baseY)
-      ctx.stroke()
-    }
-    for (let y = top + 30; y < baseY; y += 12) {
-      ctx.beginPath()
-      ctx.moveTo(-halfW + 8, y)
-      ctx.lineTo(halfW - 8, y)
-      ctx.stroke()
-    }
-    ctx.restore()
-
-    // crest on the gate, clear of the drain gap
-    ctx.beginPath()
-    ctx.moveTo(0, baseY - 30)
-    ctx.lineTo(8, baseY - 26)
-    ctx.lineTo(6.5, baseY - 15)
-    ctx.lineTo(0, baseY - 10)
-    ctx.lineTo(-6.5, baseY - 15)
-    ctx.lineTo(-8, baseY - 26)
-    ctx.closePath()
-    ctx.fillStyle = `rgba(${tone}, 0.9)`
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(6, 10, 20, 0.6)'
-    ctx.lineWidth = 1
-    ctx.stroke()
-
-    // torches either side of the arch
-    for (const dir of [-1, 1]) {
-      const tx = dir * (halfW + 9)
-      const ty = top + 12
-      const flick = 0.72 + Math.sin(now * 0.017 + dir * 2) * 0.28
-      const torch = ctx.createRadialGradient(tx, ty, 1, tx, ty, 24)
-      torch.addColorStop(0, `rgba(255, 178, 88, ${0.5 * flick})`)
-      torch.addColorStop(1, 'rgba(255, 120, 40, 0)')
-      ctx.fillStyle = torch
-      ctx.beginPath()
-      ctx.arc(tx, ty, 24, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.fillStyle = '#2a1a24'
-      ctx.fillRect(tx - 2, ty + 6, 4, 12)
-      ctx.fillStyle = `rgba(255, 214, 140, ${0.6 + flick * 0.4})`
-      ctx.beginPath()
-      ctx.ellipse(tx, ty, 3, 5 + flick * 2.5, 0, 0, Math.PI * 2)
-      ctx.fill()
-    }
-
-    ctx.restore()
-  }
-
-  private drawMonsters(ctx: CanvasRenderingContext2D, world: World, now: number): void {
+  private drawMonsters(p: CanvasRenderingContext2D, world: World, now: number): void {
     for (const monster of world.monsters) {
-      const x = monster.x + monster.kx
-      const y = monster.y + monster.ky
-      const r = monster.r
-      const bob = Math.sin(monster.wobble) * (monster.type === 'scout' ? 2.2 : 1.3)
-      ctx.save()
-      ctx.translate(x, y + bob)
+      const art = this.art.monsters[monster.type]
+      const x = snap(monster.x + monster.kx)
+      const y = snap(monster.y + monster.ky)
+      const frameRate = art.walkFps(monster.speed)
+      const step = monster.stun > 0 ? 0 : Math.floor((now / 1000) * frameRate + monster.id * 0.37) % 2
+      const sprite = monster.hitFlash > 0 ? art.flash[step] : art.frames[step]
+      const bob = step === 1 ? -1 : 0
 
-      // shadow
-      ctx.beginPath()
-      ctx.ellipse(0, r * 0.95, r * 0.85, r * 0.32, 0, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)'
-      ctx.fill()
-
-      const color =
-        monster.type === 'goblin'
-          ? '#8dff9a'
-          : monster.type === 'scout'
-            ? '#ffd166'
-            : monster.type === 'orc'
-              ? '#ff8a5b'
-              : '#c084ff'
+      // contact shadow
+      p.fillStyle = 'rgba(0, 0, 0, 0.32)'
+      const halfW = Math.max(3, Math.round(sprite.w / 3))
+      fillDots(p, x - halfW, y + sprite.h / 2 - 1, halfW * 2, 2)
 
       if (monster.type === 'boss') {
-        const aura = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 2.1)
-        aura.addColorStop(0, 'rgba(192, 132, 255, 0.35)')
-        aura.addColorStop(1, 'rgba(192, 132, 255, 0)')
-        ctx.fillStyle = aura
-        ctx.beginPath()
-        ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2)
-        ctx.fill()
+        p.globalAlpha = 0.4 + Math.sin(now * 0.004) * 0.15
+        p.fillStyle = '#c084ff'
+        dotRing(p, x, y, 17 + Math.sin(now * 0.005) * 2, 12, 40)
+        p.globalAlpha = 1
       }
 
-      // body
-      ctx.beginPath()
-      if (monster.type === 'scout') {
-        ctx.moveTo(0, -r)
-        ctx.lineTo(r * 0.9, 0)
-        ctx.lineTo(0, r)
-        ctx.lineTo(-r * 0.9, 0)
-        ctx.closePath()
-      } else {
-        ctx.arc(0, 0, r, 0, Math.PI * 2)
-      }
-      const body = ctx.createRadialGradient(-r * 0.3, -r * 0.4, r * 0.2, 0, 0, r)
-      body.addColorStop(0, mix(color, '#ffffff', 0.45))
-      body.addColorStop(1, mix(color, '#1a1030', 0.55))
-      ctx.fillStyle = monster.hitFlash > 0 ? '#ffffff' : body
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(8, 10, 20, 0.6)'
-      ctx.lineWidth = 1.6
-      ctx.stroke()
+      blitSprite(p, sprite, x, y + bob)
 
-      // horns / crown
-      ctx.fillStyle = mix(color, '#0a0f1e', 0.35)
-      if (monster.type === 'boss') {
-        ctx.beginPath()
-        for (let i = -1; i <= 1; i++) {
-          ctx.moveTo(i * 11 - 5, -r * 0.7)
-          ctx.lineTo(i * 11, -r * 1.45)
-          ctx.lineTo(i * 11 + 5, -r * 0.7)
-        }
-        ctx.fill()
-      } else {
-        ctx.beginPath()
-        ctx.moveTo(-r * 0.55, -r * 0.8)
-        ctx.lineTo(-r * 0.95, -r * 1.35)
-        ctx.lineTo(-r * 0.15, -r * 0.95)
-        ctx.moveTo(r * 0.55, -r * 0.8)
-        ctx.lineTo(r * 0.95, -r * 1.35)
-        ctx.lineTo(r * 0.15, -r * 0.95)
-        ctx.fill()
-      }
-
-      // eyes
-      const eyeY = -r * 0.12
-      const eyeR = Math.max(1.6, r * 0.16)
-      ctx.fillStyle = '#0a0f1e'
-      ctx.beginPath()
-      ctx.arc(-r * 0.32, eyeY, eyeR, 0, Math.PI * 2)
-      ctx.arc(r * 0.32, eyeY, eyeR, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.fillStyle = '#ff5e7a'
-      ctx.beginPath()
-      ctx.arc(-r * 0.32, eyeY, eyeR * 0.45, 0, Math.PI * 2)
-      ctx.arc(r * 0.32, eyeY, eyeR * 0.45, 0, Math.PI * 2)
-      ctx.fill()
-
-      // orc tusks
-      if (monster.type === 'orc' || monster.type === 'boss') {
-        ctx.fillStyle = '#f4f0e2'
-        ctx.beginPath()
-        ctx.moveTo(-r * 0.3, r * 0.34)
-        ctx.lineTo(-r * 0.16, r * 0.72)
-        ctx.lineTo(-r * 0.04, r * 0.36)
-        ctx.moveTo(r * 0.3, r * 0.34)
-        ctx.lineTo(r * 0.16, r * 0.72)
-        ctx.lineTo(r * 0.04, r * 0.36)
-        ctx.fill()
-      }
-
-      // fire ticks
       if (monster.burnT > 0) {
-        ctx.globalAlpha = 0.7
-        ctx.fillStyle = '#ffb347'
+        p.fillStyle = '#ffb347'
         for (let i = 0; i < 3; i++) {
-          const a = now * 0.008 + i * 2.1 + monster.id
-          ctx.beginPath()
-          ctx.arc(Math.cos(a) * r * 0.8, -r * 0.6 + Math.sin(a) * 4, 2.2, 0, Math.PI * 2)
-          ctx.fill()
+          const a = now * 0.006 + i * 2.1 + monster.id
+          p.fillRect(
+            Math.round(x + Math.cos(a) * (sprite.w / 2)),
+            Math.round(y - sprite.h / 4 + Math.sin(a) * 3),
+            1,
+            1,
+          )
         }
-        ctx.globalAlpha = 1
       }
 
-      ctx.restore()
-
-      // hp bar (skipped while at full health for small fry)
-      if (monster.hp < monster.maxHp || monster.type === 'boss') {
-        const w = Math.max(20, r * 2.3)
-        const y0 = y - r - 10
-        ctx.fillStyle = 'rgba(8, 12, 26, 0.8)'
-        roundRect(ctx, x - w / 2, y0, w, 4.4, 2.2)
-        ctx.fill()
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)'
-        ctx.lineWidth = 0.8
-        ctx.stroke()
-        ctx.fillStyle =
-          monster.type === 'boss' ? '#c084ff' : monster.hp / monster.maxHp > 0.4 ? '#ff6b7a' : '#ffd166'
-        roundRect(ctx, x - w / 2, y0, Math.max(0, (w * monster.hp) / monster.maxHp), 4.4, 2.2)
-        ctx.fill()
+      // hp bar: 1 dot frame, 2 dot gauge
+      const showBar = monster.type === 'boss' || monster.hp < monster.maxHp
+      if (showBar) {
+        const barW = monster.type === 'boss' ? 26 : Math.max(12, sprite.w - 4)
+        const barX = x - Math.floor(barW / 2)
+        const barY = y - Math.floor(sprite.h / 2) - 4
+        p.fillStyle = '#070b16'
+        p.fillRect(barX, barY, barW + 2, 4)
+        p.fillStyle = monster.type === 'boss' ? '#c084ff' : '#5a2a33'
+        p.fillRect(barX + 1, barY + 1, barW, 2)
+        const filled = Math.max(0, Math.round((barW * monster.hp) / monster.maxHp))
+        p.fillStyle =
+          monster.type === 'boss' ? '#e0b4ff' : monster.hp / monster.maxHp > 0.4 ? '#ff6b7a' : '#ffd166'
+        p.fillRect(barX + 1, barY + 1, filled, 2)
       }
     }
   }
 
-  private drawBalls(ctx: CanvasRenderingContext2D, world: World, now: number): void {
+  private drawBalls(p: CanvasRenderingContext2D, world: World, now: number): void {
     for (const ball of world.balls) {
-      const glowing = world.isFlaming(ball)
+      const skin = ballSkin({
+        flaming: world.isFlaming(ball),
+        chain: world.mods.chainLevel > 0,
+        split: world.mods.splitLevel > 0,
+      })
+      const sprite = this.art.balls[skin]
+      const x = snap(ball.x)
+      const y = snap(ball.y)
 
+      // pixel after-image of 2 x 2 dots
       for (let i = 0; i < ball.trail.length; i++) {
-        const p = ball.trail[i]
-        const a = (i / ball.trail.length) * 0.32
-        ctx.beginPath()
-        ctx.arc(p.x, p.y, ball.r * (0.35 + (i / ball.trail.length) * 0.65), 0, Math.PI * 2)
-        ctx.fillStyle = glowing ? `rgba(255, 160, 70, ${a})` : `rgba(120, 226, 255, ${a})`
-        ctx.fill()
+        const point = ball.trail[i]
+        const t = (i + 1) / ball.trail.length
+        p.globalAlpha = t * 0.35
+        p.fillStyle = skin === 'fire' ? '#ff9a3c' : skin === 'split' ? '#6ee77f' : skin === 'chain' ? '#7fd8ff' : '#9fc4e0'
+        const size = t > 0.7 ? 3 : 2
+        fillDots(p, snap(point.x) - 1, snap(point.y) - 1, size, size)
+      }
+      p.globalAlpha = 1
+
+      if (skin === 'fire') {
+        p.globalAlpha = 0.3 + Math.sin(now * 0.01) * 0.1
+        p.fillStyle = '#ff6a2a'
+        dotDisc(p, x, y, 6)
+        p.globalAlpha = 1
       }
 
-      if (glowing) {
-        const aura = ctx.createRadialGradient(ball.x, ball.y, ball.r * 0.3, ball.x, ball.y, ball.r * 3)
-        aura.addColorStop(0, 'rgba(255, 170, 80, 0.45)')
-        aura.addColorStop(1, 'rgba(255, 120, 40, 0)')
-        ctx.fillStyle = aura
-        ctx.beginPath()
-        ctx.arc(ball.x, ball.y, ball.r * 3, 0, Math.PI * 2)
-        ctx.fill()
-      }
-
-      ctx.beginPath()
-      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2)
-      const grad = ctx.createRadialGradient(
-        ball.x - ball.r * 0.35,
-        ball.y - ball.r * 0.4,
-        ball.r * 0.15,
-        ball.x,
-        ball.y,
-        ball.r,
-      )
-      grad.addColorStop(0, '#ffffff')
-      grad.addColorStop(0.5, glowing ? '#ffd9a0' : '#d8f6ff')
-      grad.addColorStop(1, glowing ? '#e2601a' : '#3aa9d6')
-      ctx.fillStyle = grad
-      ctx.fill()
-
-      // highlight + spin marker
-      ctx.beginPath()
-      ctx.arc(ball.x - ball.r * 0.3, ball.y - ball.r * 0.35, ball.r * 0.32, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
-      ctx.fill()
-      ctx.beginPath()
-      ctx.arc(
-        ball.x + Math.cos(ball.spin) * ball.r * 0.45,
-        ball.y + Math.sin(ball.spin) * ball.r * 0.45,
-        ball.r * 0.2,
-        0,
-        Math.PI * 2,
-      )
-      ctx.fillStyle = 'rgba(20, 40, 60, 0.35)'
-      ctx.fill()
+      blitSprite(p, sprite, x, y)
 
       if (ball.ttl > 0) {
-        ctx.beginPath()
-        ctx.arc(ball.x, ball.y, ball.r + 5 + Math.sin(now * 0.01) * 1.5, 0, Math.PI * 2)
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)'
-        ctx.lineWidth = 1
-        ctx.stroke()
+        p.fillStyle = '#a8e8ff'
+        dotRing(p, x, y, 6 + (now % 400) / 160, 5, 18)
       }
     }
   }
 
-  private drawFlippers(ctx: CanvasRenderingContext2D, world: World, now: number): void {
+  private drawFlippers(p: CanvasRenderingContext2D, world: World, now: number): void {
     for (const flipper of world.flippers) {
-      this.drawFlipper(ctx, flipper, now)
+      this.drawFlipper(p, flipper, now)
     }
   }
 
-  private drawFlipper(
-    ctx: CanvasRenderingContext2D,
-    flipper: Flipper,
-    now: number,
-  ): void {
-    const pivot = flipper.pivot
-    const tip = flipper.tip
-    const thickness = flipper.config.thickness
+  private drawFlipper(p: CanvasRenderingContext2D, flipper: Flipper, now: number): void {
+    const angle = Math.round(flipper.angle / FLIPPER_STEP) * FLIPPER_STEP
+    const px = snap(flipper.pivot.x)
+    const py = snap(flipper.pivot.y)
+    const length = toDots(flipper.length)
+    const tipX = px + Math.cos(angle) * length
+    const tipY = py + Math.sin(angle) * length
+    const thickness = 6
     const hot = Math.min(1, Math.abs(flipper.angularVelocity) / 18)
+    const nx = Math.sin(angle)
+    const ny = -Math.cos(angle)
 
-    ctx.save()
-    ctx.lineCap = 'round'
+    // dark base plate under the metal
+    p.fillStyle = '#091320'
+    dotLine(p, px, py, tipX, tipY, thickness + 2)
 
-    // glow
-    ctx.strokeStyle = `rgba(94, 231, 255, ${0.18 + hot * 0.4})`
-    ctx.lineWidth = thickness + 10 + hot * 6
-    ctx.beginPath()
-    ctx.moveTo(pivot.x, pivot.y)
-    ctx.lineTo(tip.x, tip.y)
-    ctx.stroke()
+    // metal body
+    p.fillStyle = flipper.active ? blend('#4fa8dd', '#ffffff', hot * 0.4) : '#3f7fae'
+    dotLine(p, px, py, tipX, tipY, thickness)
+    p.fillStyle = '#8fd8f6'
+    dotLine(p, px + nx * 1.2, py + ny * 1.2, tipX + nx * 1.2, tipY + ny * 1.2, 2)
 
-    // body
-    const grad = ctx.createLinearGradient(pivot.x, pivot.y, tip.x, tip.y)
-    grad.addColorStop(0, '#7fd0ff')
-    grad.addColorStop(0.45, mix('#2f8fd6', '#ffffff', hot * 0.55))
-    grad.addColorStop(1, '#eafcff')
-    ctx.strokeStyle = grad
-    ctx.lineWidth = thickness
-    ctx.beginPath()
-    ctx.moveTo(pivot.x, pivot.y)
-    ctx.lineTo(tip.x, tip.y)
-    ctx.stroke()
-
-    // tip cap
-    ctx.beginPath()
-    ctx.arc(tip.x, tip.y, thickness / 2, 0, Math.PI * 2)
-    ctx.fillStyle = '#eafcff'
-    ctx.fill()
+    // red rubber on the striking face
+    const rx = nx * (thickness / 2 - 0.4)
+    const ry = ny * (thickness / 2 - 0.4)
+    p.fillStyle = C.rubber
+    dotLine(p, px + rx, py + ry, tipX + rx, tipY + ry, 2)
+    p.fillStyle = flipper.active ? C.rubberLit : '#b02d3a'
+    dotLine(p, px + rx * 0.9, py + ry * 0.9, tipX + rx * 0.9, tipY + ry * 0.9, 1)
 
     // pivot hub
-    ctx.beginPath()
-    ctx.arc(pivot.x, pivot.y, 6.5, 0, Math.PI * 2)
-    ctx.fillStyle = '#0d1730'
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(120, 210, 255, 0.8)'
-    ctx.lineWidth = 1.6
-    ctx.stroke()
+    p.fillStyle = '#0d1730'
+    dotDisc(p, px, py, 4)
+    p.fillStyle = '#8fd8f6'
+    dotDisc(p, px, py, 2)
+    p.fillStyle = '#e9f7ff'
+    p.fillRect(px - 1, py - 1, 1, 1)
 
-    // hinge bolts
-    ctx.fillStyle = 'rgba(160, 230, 255, 0.5)'
-    for (let i = 0; i < 3; i++) {
-      const t = 0.25 + i * 0.25
-      ctx.beginPath()
-      ctx.arc(
-        pivot.x + (tip.x - pivot.x) * t,
-        pivot.y + (tip.y - pivot.y) * t,
-        1.6,
-        0,
-        Math.PI * 2,
-      )
-      ctx.fill()
-    }
+    // tip cap
+    p.fillStyle = '#eafcff'
+    dotDisc(p, tipX, tipY, 2)
 
-    // ready glow line on the pressed side
     if (flipper.active) {
-      ctx.strokeStyle = `rgba(255, 255, 255, ${0.35 + Math.sin(now * 0.02) * 0.15})`
-      ctx.lineWidth = 1.4
-      ctx.beginPath()
-      ctx.moveTo(pivot.x - thickness * 0.2, pivot.y - thickness * 0.5)
-      ctx.lineTo(tip.x, tip.y - thickness * 0.5)
-      ctx.stroke()
+      p.globalAlpha = 0.3 + Math.sin(now * 0.02) * 0.15
+      p.fillStyle = '#ffffff'
+      dotLine(p, px + rx, py + ry, tipX + rx, tipY + ry, 1)
+      p.globalAlpha = 1
     }
-    ctx.restore()
   }
 
-  private drawArcs(ctx: CanvasRenderingContext2D, world: World): void {
+  private drawArcs(p: CanvasRenderingContext2D, world: World): void {
     for (const arc of world.arcs) {
-      const t = arc.life / arc.maxLife
-      ctx.save()
-      ctx.globalAlpha = Math.max(0, t)
-      ctx.strokeStyle = arc.color
-      ctx.lineWidth = 2.2
-      ctx.shadowColor = arc.color
-      ctx.shadowBlur = 12
-      ctx.beginPath()
-      ctx.moveTo(arc.x1, arc.y1)
-      const midX = (arc.x1 + arc.x2) / 2
-      const midY = (arc.y1 + arc.y2) / 2
-      const dx = arc.x2 - arc.x1
-      const dy = arc.y2 - arc.y1
+      const life = Math.max(0, arc.life / arc.maxLife)
+      const x0 = snap(arc.x1)
+      const y0 = snap(arc.y1)
+      const x1 = snap(arc.x2)
+      const y1 = snap(arc.y2)
+      const dx = x1 - x0
+      const dy = y1 - y0
       const dist = Math.hypot(dx, dy) || 1
       const nx = -dy / dist
       const ny = dx / dist
-      const wobble = 10
-      ctx.quadraticCurveTo(midX + nx * wobble, midY + ny * wobble, arc.x2, arc.y2)
-     // second zig-zag pass
-      ctx.stroke()
-      ctx.globalAlpha = Math.max(0, t) * 0.55
-      ctx.lineWidth = 5
-      ctx.stroke()
-      ctx.restore()
+      p.globalAlpha = 0.35 + life * 0.65
+      p.fillStyle = arc.color
+      let prevX = x0
+      let prevY = y0
+      const segments = 4
+      for (let i = 1; i <= segments; i++) {
+        const t = i / segments
+        const jitter = i === segments ? 0 : (i % 2 === 0 ? 2 : -2)
+        const nextX = x0 + dx * t + nx * jitter
+        const nextY = y0 + dy * t + ny * jitter
+        dotLine(p, prevX, prevY, nextX, nextY, 2)
+        prevX = nextX
+        prevY = nextY
+      }
+      p.fillStyle = '#ffffff'
+      dotLine(p, x0, y0, x1, y1, 1)
+      p.globalAlpha = 1
     }
   }
 
-  private drawParticles(ctx: CanvasRenderingContext2D, world: World): void {
-    ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
-    for (const p of world.particles) {
-      const t = Math.max(0, p.life / p.maxLife)
-      ctx.globalAlpha = t
-      ctx.fillStyle = p.color
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, p.size * (0.4 + t * 0.8), 0, Math.PI * 2)
-      ctx.fill()
+  private drawParticles(p: CanvasRenderingContext2D, world: World): void {
+    for (const particle of world.particles) {
+      const t = Math.max(0, particle.life / particle.maxLife)
+      p.globalAlpha = Math.min(1, t * 1.2)
+      p.fillStyle = particle.color
+      const size = particle.size >= 2.5 ? 3 : 2
+      fillDots(p, snap(particle.x), snap(particle.y), size, size)
     }
-    ctx.restore()
+    p.globalAlpha = 1
   }
 
-  private drawPopups(ctx: CanvasRenderingContext2D, world: World): void {
-    ctx.save()
-    ctx.textAlign = 'center'
+  private drawPopups(p: CanvasRenderingContext2D, world: World): void {
+    p.textAlign = 'center'
     for (const popup of world.popups) {
       const t = Math.max(0, popup.life / popup.maxLife)
-      ctx.globalAlpha = t
-      ctx.font = `800 ${popup.size}px "Pretendard", system-ui, sans-serif`
-      ctx.lineWidth = 3
-      ctx.strokeStyle = 'rgba(4, 6, 14, 0.8)'
-      ctx.strokeText(popup.text, popup.x, popup.y)
-      ctx.fillStyle = popup.color
-      ctx.fillText(popup.text, popup.x, popup.y)
+      const size = Math.max(5, Math.round(popup.size / 2))
+      p.globalAlpha = Math.min(1, t * 1.4)
+      p.font = `${size}px "Galmuri11", "DungGeunMo", monospace`
+      const x = snap(popup.x)
+      const y = snap(popup.y)
+      p.fillStyle = 'rgba(4, 6, 14, 0.85)'
+      p.fillText(popup.text, x + 1, y + 1)
+      p.fillStyle = popup.color
+      p.fillText(popup.text, x, y)
     }
-    ctx.restore()
+    p.globalAlpha = 1
+    p.textAlign = 'left'
   }
 
-  private drawVignette(ctx: CanvasRenderingContext2D): void {
-    const grad = ctx.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 0.78)
-    grad.addColorStop(0, 'rgba(0, 0, 0, 0)')
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0.42)')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, W, H)
+  private drawEdgeShade(p: CanvasRenderingContext2D): void {
+    p.fillStyle = 'rgba(3, 6, 14, 0.28)'
+    p.fillRect(0, 0, DOT_W, 3)
+    p.fillRect(0, DOT_H - 3, DOT_W, 3)
+    p.fillRect(0, 0, 3, DOT_H)
+    p.fillRect(DOT_W - 3, 0, 3, DOT_H)
+    p.fillStyle = 'rgba(3, 6, 14, 0.18)'
+    p.fillRect(3, 3, DOT_W - 6, 1)
+    p.fillRect(3, DOT_H - 4, DOT_W - 6, 1)
   }
 
-  private drawTitleVignette(ctx: CanvasRenderingContext2D, now: number): void {
-    ctx.save()
-    ctx.globalAlpha = 0.5 + Math.sin(now * 0.002) * 0.06
-    const grad = ctx.createLinearGradient(0, 0, 0, H)
-    grad.addColorStop(0, 'rgba(6, 8, 20, 0.5)')
-    grad.addColorStop(1, 'rgba(6, 8, 20, 0.72)')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, W, H)
-    ctx.restore()
+  private drawTitleShade(p: CanvasRenderingContext2D, now: number): void {
+    p.globalAlpha = 0.32 + Math.sin(now * 0.002) * 0.04
+    p.fillStyle = '#060a18'
+    p.fillRect(0, 0, DOT_W, DOT_H)
+    p.globalAlpha = 1
+    p.fillStyle = 'rgba(6, 10, 24, 0.35)'
+    for (let y = 0; y < DOT_H; y += 4) p.fillRect(0, y, DOT_W, 2)
+  }
+
+  private drawHitstop(p: CanvasRenderingContext2D): void {
+    p.globalAlpha = 0.08
+    p.fillStyle = '#ffffff'
+    p.fillRect(0, 0, DOT_W, DOT_H)
+    p.globalAlpha = 1
   }
 
   /** Idle demo flippers for the title screen. */
@@ -861,5 +620,10 @@ export class Renderer {
   }
 }
 
+/** Resets the dot context to an identity transform (used every frame). */
+function createTransform(p: CanvasRenderingContext2D): void {
+  p.setTransform(1, 0, 0, 1, 0, 0)
+}
+
 /** Re-exported so geometry constants stay in one place for the renderer. */
-export const BOARD = { W, H, PLAY, FLIPPER_LEFT, FLIPPER_RIGHT, GATE }
+export const BOARD = { W, H, PLAY, FLIPPER_LEFT, FLIPPER_RIGHT, GATE, CASTLE_TOP }

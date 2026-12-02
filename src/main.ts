@@ -13,6 +13,9 @@ const game = new Game()
 const renderer = new Renderer(canvas)
 const audio = new AudioEngine()
 
+// Debug hook: lets the screenshot/QA tooling stage a deterministic scene.
+;(window as unknown as { ballwark?: { game: Game } }).ballwark = { game }
+
 const ui = new UI({
   onStart: () => {
     audio.unlock()
