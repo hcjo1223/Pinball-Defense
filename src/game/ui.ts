@@ -1,4 +1,5 @@
 import type { Game } from './game'
+import { machineSynergy } from './machines'
 import { synergyList } from './upgrades'
 
 export interface UIHandlers {
@@ -128,16 +129,24 @@ export class UI {
     this.balls.textContent = active > 0 ? '●'.repeat(Math.min(active, 6)) : '○'
 
     const syn = synergyList(game.state)
-    const key = syn.map((s) => `${s.id}:${s.stacks}`).join('|')
+    const machines = machineSynergy(world.machines)
+    const key = [
+      ...machines.map((m) => `${m.id}:${m.level}`),
+      ...syn.map((s) => `${s.id}:${s.stacks}`),
+    ].join('|')
     if (key !== this.lastSynergyKey) {
       this.lastSynergyKey = key
-      this.synergy.innerHTML = syn
-        .slice(0, 8)
-        .map(
+      const tags = [
+        ...machines.map(
+          (m) =>
+            `<span class="tag tag-machine${m.level >= 3 ? ' is-max' : ''}">${m.icon} ${m.title} Lv.${m.level}</span>`,
+        ),
+        ...syn.map(
           (s) =>
             `<span class="tag">${s.icon} ${s.title}${s.stacks > 1 ? ` ×${s.stacks}` : ''}</span>`,
-        )
-        .join('')
+        ),
+      ]
+      this.synergy.innerHTML = tags.slice(0, 8).join('')
     }
 
     const cooling = world.nudgeCd > 0
@@ -204,7 +213,7 @@ export class UI {
               <span class="card-title">${card.title}</span>
               <span class="card-desc">${card.desc}</span>
             </span>
-            ${stacks > 0 ? `<span class="card-stack">Lv.${stacks + 1}</span>` : ''}
+            ${stacks > 0 && card.stackLabel !== false ? `<span class="card-stack">Lv.${stacks + 1}</span>` : ''}
           </button>
         `
       })

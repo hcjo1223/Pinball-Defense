@@ -24,6 +24,7 @@ import {
 } from './constants'
 import type { Flipper } from './flipper'
 import type { Game } from './game'
+import type { Machine } from './machines'
 import type { World } from './world'
 import { blend } from './color'
 import {
@@ -425,6 +426,52 @@ export class Renderer {
           break
         }
       }
+      this.drawMachineLevel(p, machine, x, y, now)
+    }
+  }
+
+  /**
+   * The build level is worn by the machine itself: Lv.2 gets a gold rim and one
+   * gold pip, Lv.3 a pulsing cyan aura with a spark orbit and two pips. The
+   * pips sit above the housing so two machines side by side stay readable.
+   */
+  private drawMachineLevel(
+    p: CanvasRenderingContext2D,
+    machine: Machine,
+    x: number,
+    y: number,
+    now: number,
+  ): void {
+    if (machine.level < 2) return
+    // `x`/`y` are dot coordinates here (the renderer's transform is in dots),
+    // so the housing radius has to be converted before it is used as a ring.
+    const rim = toDots(machine.r) + 2
+    const steps = Math.max(28, Math.round(rim * 7))
+    if (machine.level >= 3) {
+      p.globalAlpha = 0.5 + Math.sin(now * 0.006 + machine.phase * 3) * 0.2
+      p.fillStyle = '#5ee7ff'
+      dotRing(p, x, y, rim, rim, steps)
+      p.globalAlpha = 0.24
+      dotRing(p, x, y, rim + 2, rim + 2, steps)
+      for (let i = 0; i < 3; i++) {
+        const a = now * 0.0035 + (i * Math.PI * 2) / 3 + machine.phase
+        p.globalAlpha = 0.45 + Math.sin(now * 0.008 + i) * 0.3
+        p.fillStyle = '#eaffff'
+        p.fillRect(Math.round(x + Math.cos(a) * (rim + 1)), Math.round(y + Math.sin(a) * (rim + 1)), 1, 1)
+      }
+    } else {
+      p.globalAlpha = 0.62
+      p.fillStyle = '#ffd166'
+      dotRing(p, x, y, rim, rim, steps)
+    }
+    p.globalAlpha = 1
+
+    // level pips above the housing: one for Lv.2, two for Lv.3
+    const pips = machine.level - 1
+    p.fillStyle = machine.level >= 3 ? '#9ff5ff' : '#ffd166'
+    for (let i = 0; i < pips; i++) {
+      const px = x + (i - (pips - 1) / 2) * 6
+      fillDots(p, px - 1, y - rim - 4, 2, 2)
     }
   }
 
@@ -513,6 +560,13 @@ export class Renderer {
       }
 
       blitSprite(p, sprite, x, y)
+
+      if (ball.pierceT > 0) {
+        p.globalAlpha = 0.4 + Math.sin(now * 0.02) * 0.15
+        p.fillStyle = '#9ff5ff'
+        dotRing(p, x, y, 7, 6, 20)
+        p.globalAlpha = 1
+      }
 
       if (ball.ttl > 0) {
         p.fillStyle = '#a8e8ff'

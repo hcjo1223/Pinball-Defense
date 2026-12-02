@@ -1,3 +1,5 @@
+import type { MachineType } from './machines'
+import { hasUpgradeTarget, MACHINE_ICON, MACHINE_UPGRADE_TITLE } from './machines'
 import type { RNG } from './rng'
 import type { World } from './world'
 
@@ -14,6 +16,17 @@ export interface UpgradeCard {
   maxStacks: number
   /** Cards that need a free field slot (or another precondition) opt out here. */
   available?: (world: World) => boolean
+  /**
+   * Machine upgrades are already reported by the machine level tags, so they
+   * stay out of the "owned upgrades" synergy list to avoid saying it twice.
+   */
+  synergy?: false
+  /**
+   * Hide the "Lv.N" next-stack hint on the card. Machine cards level a machine
+   * on the field rather than stacking on the player, so a stack count would read
+   * as a level that is not necessarily next.
+   */
+  stackLabel?: false
   apply: (world: World) => void
 }
 
@@ -26,6 +39,51 @@ function syncBallSizes(world: World): void {
 function syncFlipperSizes(world: World): void {
   for (const flipper of world.flippers) flipper.lengthScale = world.mods.flipperSize
 }
+
+/**
+ * Lv.2~3 cards for a machine already standing on the field. They appear only
+ * while a machine of that type still has a level left, so a maxed field never
+ * fills the draft with dead cards.
+ */
+function machineUpgradeCard(type: MachineType, desc: string, weight: number): UpgradeCard {
+  return {
+    id: `upgrade_${type}`,
+    title: MACHINE_UPGRADE_TITLE[type],
+    desc,
+    icon: MACHINE_ICON[type],
+    weight,
+    maxStacks: 99,
+    available: (world) => hasUpgradeTarget(world.machines, type),
+    synergy: false,
+    stackLabel: false,
+    apply: (world) => {
+      world.upgradeMachine(type)
+    },
+  }
+}
+
+const MACHINE_UPGRADE_CARDS: UpgradeCard[] = [
+  machineUpgradeCard(
+    'bumper',
+    'Lv.2 충격파 범위 +25%·피해 1.5배. Lv.3 피해 2.2배에 2연타 충격파.',
+    7,
+  ),
+  machineUpgradeCard(
+    'coil',
+    'Lv.2 번개가 4체로 늘고 피해 증가. Lv.3 7체, 맞은 적 0.25초 기절.',
+    6,
+  ),
+  machineUpgradeCard(
+    'furnace',
+    'Lv.2 화염 9초 + 3초마다 화염 파동. Lv.3 12초 + 2초마다 전방위 화염 폭풍.',
+    6,
+  ),
+  machineUpgradeCard(
+    'accelerator',
+    'Lv.2 가속 +45%와 3초 관통 충격파. Lv.3 가속 +70%, 관통 넉백 강화.',
+    6,
+  ),
+]
 
 export const UPGRADES: UpgradeCard[] = [
   {
@@ -158,7 +216,7 @@ export const UPGRADES: UpgradeCard[] = [
   {
     id: 'install_coil',
     title: '번개 코일 설치',
-    desc: '빈 슬롯에 코일을 세운다. 공이 닿으면 근처 3마리를 감전시킨다.',
+    desc: '빈 슬롯에 코일을 세운다. 공이 닿으면 근처 2마리를 감전시킨다.',
     icon: '🔌',
     weight: 7,
     maxStacks: 2,
@@ -191,6 +249,7 @@ export const UPGRADES: UpgradeCard[] = [
       world.installMachine('accelerator')
     },
   },
+  ...MACHINE_UPGRADE_CARDS,
 ]
 
 export function upgradeById(id: string): UpgradeCard | undefined {
@@ -239,7 +298,9 @@ export function synergyList(state: UpgradeState): { id: string; icon: string; ti
     .filter(([, stacks]) => stacks > 0)
     .map(([id, stacks]) => {
       const card = upgradeById(id)
-      return { id, icon: card?.icon ?? '•', title: card?.title ?? id, stacks }
+      return { id, icon: card?.icon ?? '•', title: card?.title ?? id, stacks, card }
     })
     .filter((entry) => entry.title !== entry.id)
+    .filter((entry) => entry.card?.synergy !== false)
+    .map(({ id, icon, title, stacks }) => ({ id, icon, title, stacks }))
 }

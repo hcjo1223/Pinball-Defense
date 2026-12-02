@@ -31,7 +31,19 @@ import {
 } from './constants'
 import { FLIPPER_MAX_OMEGA, Flipper, flipperCollisionRadius, flipperKickSpeed } from './flipper'
 import { clamp, circleCircle, circleSegment } from './geometry'
-import { createMachine, type Machine, type MachineType } from './machines'
+import {
+  acceleratorProfile,
+  bumperProfile,
+  clampLevel,
+  coilProfile,
+  createMachine,
+  furnaceProfile,
+  levelUpMachine,
+  MACHINE_LABEL,
+  machineRadius,
+  type Machine,
+  type MachineType,
+} from './machines'
 import {
   createMonster,
   resetMonsterIds,
@@ -222,8 +234,8 @@ export class World {
     const pos = MACHINE_SLOTS[slot]
     if (this.machines.some((m) => m.x === pos.x && m.y === pos.y && m.type === type)) {
       const existing = this.machines.find((m) => m.x === pos.x && m.y === pos.y)!
-      existing.level += 1
-      existing.r += 2
+      existing.level = clampLevel(existing.level + 1)
+      existing.r = machineRadius(type, existing.level)
       return existing
     }
     if (this.machines.some((m) => m.x === pos.x && m.y === pos.y)) return null
@@ -235,6 +247,29 @@ export class World {
   get freeSlotCount(): number {
     return MACHINE_SLOTS.filter((s) => !this.machines.some((m) => m.x === s.x && m.y === s.y))
       .length
+  }
+
+  /**
+   * Builds up a machine that is already on the field (Lv.1 -> Lv.2 -> Lv.3).
+   * The lowest-level one of that type takes the upgrade, so a field with two
+   * bumpers levels them evenly instead of leaving one behind.
+   */
+  upgradeMachine(type: MachineType): Machine | null {
+    const machine = levelUpMachine(this.machines, type)
+    if (!machine) return null
+    this.burst(machine.x, machine.y, '#ffd166', 12, 130)
+    this.popups.push({
+      x: machine.x,
+      y: machine.y - machine.r - 8,
+      vy: -40,
+      text: `${MACHINE_LABEL[type]} Lv.${machine.level}`,
+      color: '#ffd166',
+      size: 11,
+      life: 1.1,
+      maxLife: 1.1,
+    })
+    this.events.push({ type: 'upgrade', x: machine.x, y: machine.y, value: machine.level })
+    return machine
   }
 
   // ------------------------------------------------------------------ waves
@@ -425,6 +460,7 @@ export class World {
       machine.cd = Math.max(0, machine.cd - dt)
       machine.flash = Math.max(0, machine.flash - dt * 3.2)
       machine.phase += dt
+      this.updateMachineTimers(machine, dt)
     }
     for (const ball of this.balls) this.updateBall(ball, dt)
     this.balls = this.balls.filter((b) => b.alive)
@@ -455,6 +491,7 @@ export class World {
       else ball.hitCooldowns.set(id, next)
     }
     if (ball.fireT > 0 && ball.fireT < 900) ball.fireT = Math.max(0, ball.fireT - dt)
+    if (ball.pierceT > 0) ball.pierceT = Math.max(0, ball.pierceT - dt)
     if (ball.ttl > 0) {
       ball.ttl -= dt
       if (ball.ttl <= 0) {
@@ -715,7 +752,7 @@ export class World {
           if (machine.cd <= 0) {
             machine.cd = 0.45
             machine.flash = 1
-            ball.fireT = Math.max(ball.fireT, 6)
+            ball.fireT = Math.max(ball.fireT, furnaceProfile(machine.level).fireSeconds)
             this.events.push({ type: 'furnace', x: machine.x, y: machine.y })
           }
         }
@@ -752,12 +789,17 @@ export class World {
         if (machine.cd <= 0) {
           machine.cd = 0.35
           machine.flash = 1
+          const profile = acceleratorProfile(machine.level)
           const speed = Math.hypot(ball.vx, ball.vy)
           if (speed > 1) {
-            const target = Math.min(MAX_BALL_SPEED, Math.max(speed, 880) * 1.25)
+            const target = Math.min(MAX_BALL_SPEED, Math.max(speed, 880) * profile.boost)
             const k = target / speed
             ball.vx *= k
             ball.vy *= k
+          }
+          if (profile.pierce > 0) {
+            ball.pierceT = Math.max(ball.pierceT, profile.pierce)
+            ball.pierceKnock = Math.max(ball.pierceKnock, profile.pierceKnock)
           }
           this.events.push({ type: 'accelerator', x: machine.x, y: machine.y })
           this.burst(machine.x, machine.y, '#5ee7ff', 5, 90)
@@ -773,6 +815,21 @@ export class World {
       const my = monster.y + monster.ky
       const hit = circleCircle(ball.x, ball.y, ball.r, mx, my, monster.r + 3)
       if (!hit) continue
+
+      // A piercing ball (accelerator Lv.2+) goes straight through: it still
+      // deals damage and shoves the monster aside, but is never bounced back.
+      if (ball.pierceT > 0) {
+        const cd = ball.hitCooldowns.get(monster.id) ?? 0
+        if (cd <= 0) {
+          ball.hitCooldowns.set(monster.id, 0.09)
+          const speed = Math.hypot(ball.vx, ball.vy)
+          this.hitMonster(monster, this.rollDamage(ball, speed), hit.nx, hit.ny, speed)
+          const knock = (ball.pierceKnock || 3.2) * this.mods.knockback
+          monster.kx += hit.nx * knock
+          monster.ky += hit.ny * knock
+        }
+        continue
+      }
 
       ball.x -= hit.nx * hit.depth
       ball.y -= hit.ny * hit.depth
@@ -901,45 +958,109 @@ export class World {
     }
   }
 
+  /**
+   * Per-machine clocks: a queued follow-up shockwave (bumper Lv.3) and the
+   * furnace's own flame wave (Lv.2+). Both are driven here so they keep firing
+   * whether or not a ball is nearby.
+   */
+  private updateMachineTimers(machine: Machine, dt: number): void {
+    if (machine.pulse > 0) {
+      machine.pulse -= dt
+      if (machine.pulse <= 0) {
+        machine.pulse = 0
+        this.bumperPulse(machine, true)
+      }
+    }
+    if (machine.type !== 'furnace') return
+    const profile = furnaceProfile(machine.level)
+    if (profile.waveEvery <= 0) return
+    machine.waveT -= dt
+    if (machine.waveT > 0) return
+    machine.waveT = profile.waveEvery
+    this.furnaceWave(machine)
+  }
+
+  /** The bumper's shockwave; Lv.3 queues a second, weaker pulse behind it. */
   private bumperShock(machine: Machine): void {
-    const radius = machine.r + 66
+    const profile = bumperProfile(machine.level)
+    this.bumperPulse(machine, false)
+    if (profile.followUp > 0 && machine.pulse <= 0) machine.pulse = profile.followUp
+  }
+
+  /** One shockwave. The follow-up lands softer but reaches a little wider. */
+  private bumperPulse(machine: Machine, followUp: boolean): void {
+    const profile = bumperProfile(machine.level)
+    const radius = (machine.r + 66) * profile.radiusScale * (followUp ? 1.05 : 1)
+    const damage = 9 * profile.damageScale * (followUp ? 0.6 : 1) * this.mods.ballDamage
+    const knock = 220 * profile.knockScale * this.mods.knockback
     for (const monster of this.monsters) {
       if (!monster.alive) continue
       const d = Math.hypot(monster.x - machine.x, monster.y - machine.y)
       if (d > radius) continue
       const nx = d > 1e-6 ? (monster.x - machine.x) / d : 0
       const ny = d > 1e-6 ? (monster.y - machine.y) / d : -1
-      this.hitMonster(
-        monster,
-        9 * this.mods.ballDamage,
-        nx,
-        ny,
-        220 * this.mods.knockback,
-      )
+      this.hitMonster(monster, damage, nx, ny, knock)
     }
+    const color = followUp ? '#ffd166' : '#8ce9ff'
+    const ring = followUp ? machine.r + 8 : machine.r
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2
       this.particles.push({
-        x: machine.x + Math.cos(a) * machine.r,
-        y: machine.y + Math.sin(a) * machine.r,
+        x: machine.x + Math.cos(a) * ring,
+        y: machine.y + Math.sin(a) * ring,
         vx: Math.cos(a) * 190,
         vy: Math.sin(a) * 190,
         life: 0.32,
         maxLife: 0.32,
         size: 2.4,
-        color: '#8ce9ff',
+        color,
         gravity: 0,
       })
     }
   }
 
+  /** Lv.2+ furnace: a ring of fire that clears whatever is crowding it. */
+  private furnaceWave(machine: Machine): void {
+    const profile = furnaceProfile(machine.level)
+    if (profile.waveEvery <= 0) return
+    const radius = machine.r + profile.waveRadius
+    machine.flash = 1
+    for (const monster of this.monsters) {
+      if (!monster.alive) continue
+      const d = Math.hypot(monster.x - machine.x, monster.y - machine.y)
+      if (d > radius) continue
+      const nx = d > 1e-6 ? (monster.x - machine.x) / d : 0
+      const ny = d > 1e-6 ? (monster.y - machine.y) / d : -1
+      monster.burnT = Math.max(monster.burnT, 1.6)
+      this.hitMonster(monster, profile.waveDamage * this.mods.ballDamage, nx, ny, 160)
+    }
+    const ring = Math.round(radius)
+    const sparks = machine.level >= 3 ? 20 : 14
+    for (let i = 0; i < sparks; i++) {
+      const a = (i / sparks) * Math.PI * 2
+      this.particles.push({
+        x: machine.x + Math.cos(a) * ring * 0.7,
+        y: machine.y + Math.sin(a) * ring * 0.7,
+        vx: Math.cos(a) * (machine.level >= 3 ? 260 : 190),
+        vy: Math.sin(a) * (machine.level >= 3 ? 260 : 190) - 20,
+        life: 0.34,
+        maxLife: 0.34,
+        size: 2.2,
+        color: machine.level >= 3 ? '#ffb347' : '#ff8a3c',
+        gravity: 0,
+      })
+    }
+    this.events.push({ type: 'furnace', x: machine.x, y: machine.y })
+  }
+
   private coilZap(machine: Machine): void {
+    const profile = coilProfile(machine.level)
     const targets = this.monsters
       .filter((m) => m.alive)
       .map((m) => ({ m, d: Math.hypot(m.x - machine.x, m.y - machine.y) }))
       .filter((e) => e.d <= 220)
       .sort((a, b) => a.d - b.d)
-      .slice(0, 3)
+      .slice(0, profile.targets)
     for (const { m } of targets) {
       this.arcs.push({
         x1: machine.x,
@@ -948,9 +1069,10 @@ export class World {
         y2: m.y,
         life: 0.24,
         maxLife: 0.24,
-        color: '#9ad8ff',
+        color: machine.level >= 3 ? '#e8e2ff' : '#9ad8ff',
       })
-      this.hitMonster(m, 20, 0, 0, 0)
+      this.hitMonster(m, profile.damage, 0, 0, 0)
+      if (profile.stun > 0 && m.alive) m.stun = Math.max(m.stun, profile.stun)
     }
   }
 
@@ -975,8 +1097,9 @@ export class World {
 
       for (const machine of this.machines) {
         if (machine.type !== 'furnace') continue
+        const profile = furnaceProfile(machine.level)
         if (Math.hypot(monster.x - machine.x, monster.y - machine.y) <= machine.r + 22) {
-          monster.hp -= 12 * dt
+          monster.hp -= profile.auraDps * dt
           if (monster.hp <= 0) {
             this.killMonster(monster)
             break

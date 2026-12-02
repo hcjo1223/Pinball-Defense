@@ -10,6 +10,10 @@ export interface Ball {
   alive: boolean
   /** Remaining seconds of flame enchantment (furnace or permanent upgrade). */
   fireT: number
+  /** Remaining seconds of pierce shockwave (accelerator Lv.2+). */
+  pierceT: number
+  /** Knockback of the pierce buff this ball picked up. */
+  pierceKnock: number
   /** Temporary multiball spawn: disappears when this hits 0. */
   ttl: number
   trail: { x: number; y: number }[]
@@ -50,6 +54,8 @@ export function createBall(x: number, y: number, vx: number, vy: number, radius 
     r: radius,
     alive: true,
     fireT: 0,
+    pierceT: 0,
+    pierceKnock: 0,
     ttl: 0,
     trail: [],
     hitCooldowns: new Map(),
