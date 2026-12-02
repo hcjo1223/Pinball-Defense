@@ -2,6 +2,7 @@ import './style.css'
 import { AudioEngine } from './game/audio'
 import { Game } from './game/game'
 import { Renderer } from './game/render'
+import { SettingsStore, type GameSettings } from './game/settings'
 import { UI } from './game/ui'
 import type { GameEvent } from './game/world'
 
@@ -12,36 +13,55 @@ if (!stage || !canvas) throw new Error('Stage markup is missing')
 const game = new Game()
 const renderer = new Renderer(canvas)
 const audio = new AudioEngine()
+const settings = new SettingsStore()
+
+/** Pushes the stored options into every engine that reads them. */
+function applySettings(next: GameSettings): void {
+  audio.applySettings(next)
+  renderer.applySettings(next)
+  ui.setMuted(!next.sfxOn)
+}
 
 // Debug hook: lets the screenshot/QA tooling stage a deterministic scene.
-;(window as unknown as { ballwark?: { game: Game } }).ballwark = { game }
+;(window as unknown as { ballwark?: { game: Game; settings: SettingsStore } }).ballwark = {
+  game,
+  settings,
+}
 
-const ui = new UI({
-  onStart: () => {
-    audio.unlock()
-    game.start()
-    ui.toast('웨이브 1 시작!', 1000)
+const ui = new UI(
+  {
+    onStart: () => {
+      audio.unlock()
+      game.start()
+      ui.toast('웨이브 1 시작!', 1000)
+    },
+    onPick: (id) => {
+      const card = game.chooseUpgrade(id)
+      if (card) ui.toast(`${card.icon} ${card.title}`, 1100)
+    },
+    onResume: () => game.resume(),
+    onRestart: () => {
+      game.restart()
+      ui.toast('새 판 시작!', 1000)
+    },
+    onTogglePause: () => game.togglePause(),
+    onToggleMute: () => {
+      audio.unlock()
+      applySettings(settings.patch({ sfxOn: !settings.values.sfxOn }))
+    },
+    onNudge: () => {
+      audio.unlock()
+      game.nudge(0)
+    },
+    onSettingsChange: (next) => applySettings(next),
+    onTestSound: () => {
+      audio.unlock()
+      audio.preview()
+    },
   },
-  onPick: (id) => {
-    const card = game.chooseUpgrade(id)
-    if (card) ui.toast(`${card.icon} ${card.title}`, 1100)
-  },
-  onResume: () => game.resume(),
-  onRestart: () => {
-    game.restart()
-    ui.toast('새 판 시작!', 1000)
-  },
-  onTogglePause: () => game.togglePause(),
-  onToggleMute: () => {
-    audio.unlock()
-    ui.setMuted(audio.toggleMute())
-  },
-  onNudge: () => {
-    audio.unlock()
-    game.nudge(0)
-  },
-})
-ui.setMuted(audio.muted)
+  settings,
+)
+applySettings(settings.values)
 
 // --------------------------------------------------------------------- layout
 
@@ -149,10 +169,13 @@ window.addEventListener('keydown', (e) => {
     game.nudge(0)
   } else if (e.code === 'KeyP' || e.code === 'Escape') {
     e.preventDefault()
+    // A settings/guide panel swallows the first press: close it, stay paused.
+    if (ui.closePanel()) return
     if (game.phase === 'playing' || game.phase === 'paused') game.togglePause()
   } else if (e.code === 'KeyM') {
-    ui.setMuted(audio.toggleMute())
+    applySettings(settings.patch({ sfxOn: !settings.values.sfxOn }))
   } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+    if (ui.panelOpen) return
     if (game.phase === 'title' || game.phase === 'gameover') {
       audio.unlock()
       game.start()

@@ -1,5 +1,6 @@
 import { BOSS_CLEAR_REPAIR, GATE } from './constants'
 import { RNG } from './rng'
+import { loadRecords, resolveStorage, saveRecords, type StorageLike } from './settings'
 import { isBossWave } from './waves'
 import { applyUpgrade, rollUpgrades, type UpgradeCard, type UpgradeState } from './upgrades'
 import { World, type GameEvent } from './world'
@@ -34,7 +35,11 @@ export class Game {
   offers: UpgradeCard[] = []
   state: UpgradeState = { stacks: {} }
   events: GameEvent[] = []
+  /** Career bests, loaded from storage at boot and written back on a new best. */
   bestScore = 0
+  bestWave = 0
+  /** True when the run that just ended beat the stored best score. */
+  recordRun = false
   runTime = 0
   /** Seconds of brief simulation freeze left (impact hitstop). Cosmetic only. */
   hitstop = 0
@@ -48,10 +53,17 @@ export class Game {
   private accumulator = 0
   private readonly step: number
 
-  constructor(seed: number = Date.now() & 0x7fffffff, step = FIXED_STEP) {
+  constructor(
+    seed: number = Date.now() & 0x7fffffff,
+    step = FIXED_STEP,
+    private recordStorage: StorageLike | null = resolveStorage(),
+  ) {
     this.rng = new RNG(seed)
     this.step = step
     this.world = new World(this.rng)
+    const records = loadRecords(this.recordStorage)
+    this.bestScore = records.bestScore
+    this.bestWave = records.bestWave
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -166,8 +178,21 @@ export class Game {
 
   private endRun(): void {
     this.phase = 'gameover'
-    this.bestScore = Math.max(this.bestScore, this.world.score)
+    const score = this.world.score
+    this.recordRun = score > 0 && score > this.bestScore
+    this.bestScore = Math.max(this.bestScore, score)
+    this.bestWave = Math.max(this.bestWave, this.wave)
+    this.persistRecords()
     this.events.push({ type: 'gameOver' })
+  }
+
+  /**
+   * Writes the career bests after a run ends, and again when the player clears
+   * a wave — so a record set deep into a run survives closing the tab instead
+   * of waiting for a game over that may never come.
+   */
+  private persistRecords(): void {
+    saveRecords({ bestScore: this.bestScore, bestWave: this.bestWave }, this.recordStorage)
   }
 
   /**
@@ -238,6 +263,10 @@ export class Game {
     applyUpgrade(this.world, this.state, card)
     this.events.push({ type: 'upgrade', value: this.wave })
     this.wave += 1
+    if (this.wave > this.bestWave) {
+      this.bestWave = this.wave
+      this.persistRecords()
+    }
     this.clearDelay = 0
     this.world.beginWave(this.wave)
     this.offers = []

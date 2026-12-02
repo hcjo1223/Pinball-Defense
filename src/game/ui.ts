@@ -1,6 +1,8 @@
-import type { Game } from './game'
+import type { Game, Phase } from './game'
+import { BOSS_CLEAR_REPAIR } from './constants'
 import { machineSynergy } from './machines'
 import { synergyList } from './upgrades'
+import { SettingsStore, type GameSettings } from './settings'
 
 export interface UIHandlers {
   onStart: () => void
@@ -10,7 +12,14 @@ export interface UIHandlers {
   onTogglePause: () => void
   onToggleMute: () => void
   onNudge: () => void
+  /** Fired whenever the settings screen writes a new value. */
+  onSettingsChange?: (settings: GameSettings) => void
+  /** Plays the short chime that previews the current volume. */
+  onTestSound?: () => void
 }
+
+/** Overlay screens that can be opened on top of the title or pause screen. */
+type Panel = 'none' | 'settings' | 'guide'
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id)
@@ -30,6 +39,7 @@ function fmtTime(seconds: number): string {
 
 export class UI {
   private handlers: UIHandlers
+  private settings: SettingsStore
   private hud = el<HTMLDivElement>('hud')
   private overlay = el<HTMLDivElement>('overlay')
   private wave = el<HTMLElement>('hud-wave')
@@ -52,8 +62,24 @@ export class UI {
   private lastSynergyKey = ''
   private toastTimer = 0
 
-  constructor(handlers: UIHandlers) {
+  /** Which extra screen sits on the overlay (settings / guide), if any. */
+  private panel: Panel = 'none'
+  /** Phase the panel was opened from, so closing it returns to that screen. */
+  private panelFrom: Phase = 'title'
+  /** Last phase seen in `sync`; the overlay handlers act on this, not a stale copy. */
+  private phase: Phase = 'title'
+  /** Set while the volume slider writes to the store, so its row is not rebuilt. */
+  private suppressRepaint = false
+
+  constructor(handlers: UIHandlers, settings: SettingsStore = new SettingsStore()) {
     this.handlers = handlers
+    this.settings = settings
+    // A change made outside the panel (the ♪ button, the `M` key) repaints it,
+    // so the switches never disagree with the engine that just changed.
+    settings.subscribe(() => {
+      if (this.suppressRepaint) return
+      if (this.panel === 'settings') this.overlayKey = ''
+    })
     // The top tool rail sits over the board: keep every tap on it out of the
     // canvas' flipper handlers.
     this.tools.addEventListener('pointerdown', (e) => e.stopPropagation())
@@ -71,19 +97,29 @@ export class UI {
       e.stopPropagation()
       this.handlers.onNudge()
     })
-    this.overlay.addEventListener('click', (e) => {
+    this.overlay.addEventListener('click', (e) => this.onOverlayClick(e))
+    // The volume slider reports continuously while dragged: update the store
+    // and the % label in place (a full re-render would drop the drag).
+    this.overlay.addEventListener('input', (e) => {
       const target = e.target as HTMLElement
-      const action = target.closest<HTMLElement>('[data-action]')
-      if (!action) return
-      const kind = action.dataset.action
-      if (kind === 'start') this.handlers.onStart()
-      else if (kind === 'resume') this.handlers.onResume()
-      else if (kind === 'restart') this.handlers.onRestart()
-      else if (kind === 'pick') {
-        const id = action.dataset.id
-        if (id) this.handlers.onPick(id)
-      }
+      if (target.id !== 'set-volume') return
+      const volume = Number((target as HTMLInputElement).value)
+      this.suppressRepaint = true
+      const next = this.settings.patch({ volume })
+      this.suppressRepaint = false
+      const label = this.overlay.querySelector<HTMLElement>('#set-volume-val')
+      if (label) label.textContent = `${next.volume}%`
+      this.handlers.onSettingsChange?.(next)
     })
+    // Release the slider: a short chime at the level just chosen.
+    this.overlay.addEventListener('change', (e) => {
+      if ((e.target as HTMLElement).id === 'set-volume') this.handlers.onTestSound?.()
+    })
+  }
+
+  /** True while the settings or guide panel covers the table. */
+  get panelOpen(): boolean {
+    return this.panel !== 'none'
   }
 
   setMuted(muted: boolean): void {
@@ -104,6 +140,7 @@ export class UI {
   sync(game: Game): void {
     const world = game.world
     const playing = game.phase === 'playing' || game.phase === 'paused' || game.phase === 'upgrade'
+    this.phase = game.phase
     this.hud.classList.toggle('is-hidden', !playing)
 
     this.renderOverlay(game)
@@ -154,17 +191,101 @@ export class UI {
     this.nudgeState.textContent = cooling ? `${world.nudgeCd.toFixed(1)}s` : 'READY'
   }
 
+  /** Closes a settings/guide panel. Returns true when something was closed. */
+  closePanel(): boolean {
+    if (this.panel === 'none') return false
+    this.panel = 'none'
+    this.overlayKey = ''
+    return true
+  }
+
+  // ------------------------------------------------------------- overlay ----
+
   private hideOverlay(): void {
     this.overlay.classList.remove('is-on')
     this.overlay.innerHTML = ''
     this.overlayKey = ''
   }
 
+  private onOverlayClick(e: MouseEvent): void {
+    const target = e.target as HTMLElement
+    const action = target.closest<HTMLElement>('[data-action]')
+    if (!action || !this.overlay.contains(action)) return
+    switch (action.dataset.action) {
+      case 'start':
+        this.closePanel()
+        this.handlers.onStart()
+        break
+      case 'resume':
+        this.closePanel()
+        this.handlers.onResume()
+        break
+      case 'restart':
+        this.closePanel()
+        this.handlers.onRestart()
+        break
+      case 'pick': {
+        const id = action.dataset.id
+        if (id) this.handlers.onPick(id)
+        break
+      }
+      case 'settings':
+        this.openPanel('settings')
+        break
+      case 'guide':
+        this.openPanel('guide')
+        break
+      case 'close-panel':
+        this.closePanel()
+        break
+      case 'toggle-sfx':
+        this.patchSetting({ sfxOn: action.getAttribute('aria-checked') !== 'true' })
+        break
+      case 'toggle-shake':
+        this.patchSetting({ shake: action.getAttribute('aria-checked') !== 'true' })
+        break
+      case 'toggle-popups':
+        this.patchSetting({ popups: action.getAttribute('aria-checked') !== 'true' })
+        break
+      case 'reset-settings':
+        this.commitSettings(this.settings.reset())
+        this.toast('설정을 기본값으로 되돌렸어요', 1200)
+        break
+      case 'test-sound':
+        this.handlers.onTestSound?.()
+        break
+      default:
+        break
+    }
+  }
+
+  private openPanel(panel: Panel): void {
+    if (this.phase === 'playing' || this.phase === 'upgrade') return
+    this.panel = panel
+    this.panelFrom = this.phase
+    this.overlayKey = ''
+  }
+
+  private patchSetting(patch: Partial<GameSettings>): void {
+    this.commitSettings(this.settings.patch(patch))
+  }
+
+  private commitSettings(next: GameSettings): void {
+    this.handlers.onSettingsChange?.(next)
+    // Repaint the panel so the switches and the % readout match the store.
+    this.overlayKey = ''
+  }
+
   private renderOverlay(game: Game): void {
-    const key =
+    // The draft and live play take the whole overlay: a panel left open when
+    // the next wave starts closes itself here.
+    if (game.phase === 'playing' || game.phase === 'upgrade') this.panel = 'none'
+
+    const phaseKey =
       game.phase === 'upgrade'
         ? `upgrade:${game.wave}:${game.offers.map((o) => o.id).join(',')}`
         : game.phase
+    const key = this.panel === 'none' ? phaseKey : `panel:${this.panel}:${this.panelFrom}`
     if (key === this.overlayKey) return
     this.overlayKey = key
 
@@ -174,30 +295,172 @@ export class UI {
     }
 
     this.overlay.classList.add('is-on')
-    if (game.phase === 'title') this.overlay.innerHTML = this.titleMarkup(game)
+    if (this.panel === 'settings') this.overlay.innerHTML = this.settingsMarkup()
+    else if (this.panel === 'guide') this.overlay.innerHTML = this.guideMarkup()
+    else if (game.phase === 'title') this.overlay.innerHTML = this.titleMarkup(game)
     else if (game.phase === 'upgrade') this.overlay.innerHTML = this.upgradeMarkup(game)
     else if (game.phase === 'paused') this.overlay.innerHTML = this.pauseMarkup(game)
     else this.overlay.innerHTML = this.gameOverMarkup(game)
   }
 
+  // -------------------------------------------------------------- screens ---
+
   private titleMarkup(game: Game): string {
-    const best = game.bestScore > 0 ? `<p class="subtitle">최고 점수 ${fmt(game.bestScore)}</p>` : ''
+    const hasRecord = game.bestScore > 0 || game.bestWave > 0
+    const recordBody = hasRecord
+      ? `<div class="record-grid">
+            <div class="record-cell">
+              <span class="record-k">최고 점수</span>
+              <b class="record-v gold">${fmt(game.bestScore)}</b>
+            </div>
+            <div class="record-cell">
+              <span class="record-k">최고 도달</span>
+              <b class="record-v">WAVE ${game.bestWave}</b>
+            </div>
+          </div>`
+      : `<div class="record-empty">아직 기록이 없습니다 · 첫 판을 시작해 보세요</div>`
     return `
-      <div class="screen">
-        <span class="eyebrow">PINBALL × SURVIVORS × DEFENSE</span>
-        <h1>BALLWARK<br />PINBALL SIEGE</h1>
-        <p class="subtitle">
-          공 하나로 성문을 지켜라.<br />
-          밀려오는 몬스터를 튕겨 없애고, 웨이브마다 장비를 강화한다.
-        </p>
-        <div class="keys">
-          <div><kbd>A · Z · ←</kbd><span>왼쪽 플리퍼</span></div>
-          <div><kbd>D · / · →</kbd><span>오른쪽 플리퍼</span></div>
-          <div><kbd>SPACE</kbd><span>테이블 흔들기 (Nudge, 쿨타임)</span></div>
-          <div><kbd>터치</kbd><span>화면 좌/우 = 플리퍼, 상단 NUDGE 버튼</span></div>
+      <div class="screen screen-title">
+        <div class="title-badges">
+          <span class="badge badge-hot">ARCADE</span>
+          <span class="badge">1 BALL</span>
+          <span class="badge">보스 / 5웨이브</span>
         </div>
-        ${best}
-        <button class="btn" type="button" data-action="start">게임 시작</button>
+        <div class="logo">
+          <div class="logo-kicker">PINBALL × SURVIVORS × DEFENSE</div>
+          <h1 class="logo-word"><span class="logo-ball">BALL</span><span class="logo-wark">WARK</span></h1>
+          <div class="logo-sub"><i></i>PINBALL SIEGE<i></i></div>
+        </div>
+        <div class="record-card">
+          <div class="record-ribbon">HIGH SCORE</div>
+          ${recordBody}
+        </div>
+        <button class="btn btn-start" type="button" data-action="start">
+          <span class="btn-play" aria-hidden="true">▶</span>게임 시작
+        </button>
+        <div class="title-links">
+          <button class="btn link" type="button" data-action="guide">조작법 & 적군</button>
+          <button class="btn link" type="button" data-action="settings">설정</button>
+        </div>
+        <div class="title-foot">좌/우 터치 = 플리퍼 · 상단 NUDGE · P = 일시정지</div>
+      </div>
+    `
+  }
+
+  private settingsMarkup(): string {
+    const s = this.settings.values
+    return `
+      <div class="screen screen-panel screen-settings">
+        <span class="eyebrow">OPTIONS</span>
+        <h2 class="panel-title">설정</h2>
+        <p class="panel-note">바꾼 값은 이 기기에 바로 저장됩니다.</p>
+        <div class="settings">
+          <div class="setting">
+            <span class="setting-ico ico-sfx" aria-hidden="true"></span>
+            <span class="setting-body">
+              <span class="setting-name">효과음</span>
+              <span class="setting-desc">핀볼 · 몬스터 · 성문 효과음</span>
+            </span>
+            ${this.switchMarkup('toggle-sfx', s.sfxOn)}
+          </div>
+          <div class="setting setting-volume">
+            <span class="setting-ico ico-vol" aria-hidden="true"></span>
+            <span class="setting-body">
+              <span class="setting-name">효과음 볼륨</span>
+              <span class="setting-range">
+                <input
+                  class="volume-range"
+                  id="set-volume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  value="${s.volume}"
+                  aria-label="효과음 볼륨"
+                />
+                <b class="volume-val" id="set-volume-val">${s.volume}%</b>
+              </span>
+            </span>
+            <button class="btn tiny" type="button" data-action="test-sound">테스트</button>
+          </div>
+          <div class="setting">
+            <span class="setting-ico ico-shake" aria-hidden="true"></span>
+            <span class="setting-body">
+              <span class="setting-name">화면 흔들림</span>
+              <span class="setting-desc">강타 · 보스 격파 · 성문 피격 연출</span>
+            </span>
+            ${this.switchMarkup('toggle-shake', s.shake)}
+          </div>
+          <div class="setting">
+            <span class="setting-ico ico-pop" aria-hidden="true"></span>
+            <span class="setting-body">
+              <span class="setting-name">콤보/피해 팝업</span>
+              <span class="setting-desc">점수 · 피해 숫자 표시</span>
+            </span>
+            ${this.switchMarkup('toggle-popups', s.popups)}
+          </div>
+        </div>
+        <div class="panel-actions">
+          <button class="btn small ghost" type="button" data-action="reset-settings">기본값으로</button>
+          <button class="btn small" type="button" data-action="close-panel">닫기</button>
+        </div>
+      </div>
+    `
+  }
+
+  private switchMarkup(action: string, on: boolean): string {
+    return `
+      <button
+        class="switch${on ? ' is-on' : ''}"
+        type="button"
+        role="switch"
+        data-action="${action}"
+        aria-checked="${on}"
+        aria-label="${action === 'toggle-sfx' ? '효과음' : action === 'toggle-shake' ? '화면 흔들림' : '콤보와 피해 팝업'} 켜기/끄기"
+      >
+        <span class="switch-txt">${on ? 'ON' : 'OFF'}</span>
+        <span class="switch-track"><span class="switch-knob"></span></span>
+      </button>
+    `
+  }
+
+  private guideMarkup(): string {
+    return `
+      <div class="screen screen-panel screen-guide">
+        <span class="eyebrow">HOW TO PLAY</span>
+        <h2 class="panel-title">조작법 & 가이드</h2>
+        <section class="guide-block">
+          <h3>조작</h3>
+          <div class="keys">
+            <div><kbd>A · Z · ←</kbd><span>왼쪽 플리퍼</span></div>
+            <div><kbd>D · / · →</kbd><span>오른쪽 플리퍼</span></div>
+            <div><kbd>SPACE</kbd><span>테이블 흔들기 (Nudge)</span></div>
+            <div><kbd>터치</kbd><span>화면 좌/우 = 플리퍼 · 상단 NUDGE</span></div>
+            <div><kbd>P · ESC</kbd><span>일시정지 / 설정 닫기</span></div>
+          </div>
+        </section>
+        <section class="guide-block">
+          <h3>적군</h3>
+          <ul class="guide-list">
+            <li><i class="dot dot-goblin"></i><b>고블린</b><span>가장 흔한 기본 병력</span></li>
+            <li><i class="dot dot-scout"></i><b>정찰병</b><span>체력은 낮지만 빠르게 달린다</span></li>
+            <li><i class="dot dot-orc"></i><b>오크 브루트</b><span>3웨이브부터 · 느리고 단단한 벽</span></li>
+            <li><i class="dot dot-warrior"></i><b>고블린 전사</b><span>2웨이브부터 · 단단한 물량형</span></li>
+            <li><i class="dot dot-wizard"></i><b>고블린 위자드</b><span>3웨이브부터 · 주변 적을 가속</span></li>
+            <li><i class="dot dot-knight"></i><b>언데드 기사</b><span>4웨이브부터 · 밀치기 저항 50%</span></li>
+            <li><i class="dot dot-boss"></i><b>브루트 킹</b><span>5웨이브마다 · 격파 시 성문 회복</span></li>
+          </ul>
+        </section>
+        <section class="guide-block">
+          <h3>기믹</h3>
+          <ul class="guide-facts">
+            <li><b>드레인 무피해</b> 공이 빠져도 성문은 안전, 잠시 뒤 재발사</li>
+            <li><b>업그레이드</b> 웨이브 클리어마다 카드 3장 중 1장 선택</li>
+            <li><b>머신</b> 범퍼 · 번개 · 화염 · 가속이 필드에서 자동 지원</li>
+            <li><b>보스 보상</b> 보스 격파 시 성문 +${BOSS_CLEAR_REPAIR}</li>
+          </ul>
+        </section>
+        <button class="btn small" type="button" data-action="close-panel">닫기</button>
       </div>
     `
   }
@@ -219,24 +482,57 @@ export class UI {
       })
       .join('')
     return `
-      <div class="screen">
+      <div class="screen screen-panel screen-draft">
         <span class="eyebrow">WAVE ${game.wave} CLEAR</span>
-        <h2>업그레이드 선택</h2>
-        <p class="subtitle">한 장을 골라 다음 웨이브를 준비하세요.</p>
+        <h2 class="panel-title">업그레이드 선택</h2>
+        <p class="panel-note">카드 한 장으로 다음 웨이브를 준비하세요.</p>
         <div class="cards">${cards}</div>
       </div>
     `
   }
 
   private pauseMarkup(game: Game): string {
+    const world = game.world
+    const ratio = Math.max(0, Math.min(1, world.gateRatio))
+    const machines = machineSynergy(world.machines)
+    const synergies = synergyList(game.state)
+    const tags = [
+      ...machines.map(
+        (m) => `<span class="tag tag-machine${m.level >= 3 ? ' is-max' : ''}">${m.icon} ${m.title} Lv.${m.level}</span>`,
+      ),
+      ...synergies.map((s) => `<span class="tag">${s.icon} ${s.title}${s.stacks > 1 ? ` ×${s.stacks}` : ''}</span>`),
+    ]
+    const loadout = tags.length
+      ? tags.slice(0, 8).join('')
+      : '<span class="loadout-empty">아직 강화 없음 — 웨이브를 클리어해 카드를 고르세요</span>'
     return `
-      <div class="screen">
+      <div class="screen screen-panel screen-pause">
         <span class="eyebrow">PAUSED</span>
-        <h2>일시정지</h2>
-        <p class="subtitle">웨이브 ${game.wave} · 점수 ${fmt(game.world.score)}</p>
-        <button class="btn" type="button" data-action="resume">계속하기</button>
-        <br />
-        <button class="btn ghost" type="button" data-action="restart">처음부터</button>
+        <h2 class="panel-title">일시정지</h2>
+        <div class="run-strip">
+          <div class="run-cell">
+            <span class="run-k">WAVE</span>
+            <b class="run-v">${Math.max(1, game.wave)}</b>
+          </div>
+          <div class="run-cell">
+            <span class="run-k">SCORE</span>
+            <b class="run-v gold">${fmt(world.score)}</b>
+          </div>
+          <div class="run-cell run-cell-gate">
+            <span class="run-k">성문</span>
+            <b class="run-v">${Math.ceil(world.gate.hp)}<small> / ${world.gate.maxHp}</small></b>
+            <div class="mini-bar"><i style="width:${(ratio * 100).toFixed(0)}%"></i></div>
+          </div>
+        </div>
+        <div class="loadout">
+          <div class="loadout-k">보유 시너지 · 머신</div>
+          <div class="loadout-tags">${loadout}</div>
+        </div>
+        <div class="panel-actions">
+          <button class="btn" type="button" data-action="resume">계속하기</button>
+          <button class="btn small ghost" type="button" data-action="settings">설정</button>
+          <button class="btn small ghost" type="button" data-action="restart">처음부터</button>
+        </div>
       </div>
     `
   }
@@ -244,19 +540,26 @@ export class UI {
   private gameOverMarkup(game: Game): string {
     const s = game.summary
     const best = Math.max(game.bestScore, s.score)
+    const newBest = game.recordRun
     return `
-      <div class="screen">
-        <span class="eyebrow">GATE FALLEN</span>
-        <h2>성문이 함락되었다</h2>
-        <p class="subtitle">웨이브 ${s.wave}에서 무너졌다. 다시 도전해 보자.</p>
+      <div class="screen screen-panel screen-over">
+        <span class="eyebrow eyebrow-red">GATE FALLEN</span>
+        <h2 class="panel-title">성문이 함락되었다</h2>
+        <p class="panel-note">웨이브 ${s.wave}에서 무너졌다. 다시 도전해 보자.</p>
         <div class="stats">
           <div class="stat"><div class="stat-k">도달 웨이브</div><div class="stat-v">${s.wave}</div></div>
           <div class="stat"><div class="stat-k">점수</div><div class="stat-v gold">${fmt(s.score)}</div></div>
           <div class="stat"><div class="stat-k">처치</div><div class="stat-v">${fmt(s.kills)}</div></div>
           <div class="stat"><div class="stat-k">생존 시간</div><div class="stat-v">${fmtTime(s.time)}</div></div>
         </div>
-        <p class="subtitle">최고 점수 ${fmt(best)}</p>
-        <button class="btn" type="button" data-action="restart">다시 도전</button>
+        <div class="record-line${newBest ? ' is-new' : ''}">
+          <span class="record-line-k">${newBest ? 'NEW RECORD' : 'BEST'}</span>
+          <span class="record-line-v">${fmt(best)}점 · WAVE ${Math.max(game.bestWave, s.wave)}</span>
+        </div>
+        <div class="panel-actions">
+          <button class="btn" type="button" data-action="restart">다시 도전</button>
+          <button class="btn small ghost" type="button" data-action="settings">설정</button>
+        </div>
       </div>
     `
   }

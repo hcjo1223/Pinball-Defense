@@ -1,8 +1,11 @@
 import type { GameEvent } from './world'
+import { LEGACY_MUTE_KEY, type GameSettings } from './settings'
 
 type WaveType = OscillatorType
 
-const MUTE_KEY = 'ballwark.muted'
+const MUTE_KEY = LEGACY_MUTE_KEY
+/** Master gain before the volume slider: 0.9 keeps the mix from clipping. */
+const BASE_GAIN = 0.9
 
 /**
  * All sound effects are synthesised with the Web Audio API — no audio files,
@@ -15,6 +18,8 @@ export class AudioEngine {
   private noiseBuffer: AudioBuffer | null = null
   private lastHitAt = 0
   muted = false
+  /** 0..1, the settings screen's volume slider. */
+  private volume = 0.8
 
   constructor() {
     try {
@@ -40,8 +45,35 @@ export class AudioEngine {
     if (!Ctor) return
     this.ctx = new Ctor()
     this.master = this.ctx.createGain()
-    this.master.gain.value = this.muted ? 0 : 0.9
+    this.master.gain.value = this.masterGain
     this.master.connect(this.ctx.destination)
+  }
+
+  /**
+   * Applies the settings screen's sound options. The gain is ramped over a few
+   * milliseconds rather than stepped, so dragging the volume slider does not
+   * crackle.
+   */
+  applySettings(settings: Pick<GameSettings, 'sfxOn' | 'volume'>): void {
+    this.muted = !settings.sfxOn
+    this.volume = Math.min(1, Math.max(0, settings.volume / 100))
+    try {
+      localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0')
+    } catch {
+      /* storage may be unavailable */
+    }
+    this.applyGain()
+  }
+
+  /** 0..1 of the master gain that the current mute/volume state produces. */
+  private get masterGain(): number {
+    return this.muted ? 0 : BASE_GAIN * this.volume
+  }
+
+  private applyGain(): void {
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.masterGain, this.ctx.currentTime, 0.02)
+    }
   }
 
   toggleMute(): boolean {
@@ -51,10 +83,19 @@ export class AudioEngine {
     } catch {
       /* storage may be unavailable */
     }
-    if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9, this.ctx.currentTime, 0.02)
-    }
+    this.applyGain()
     return this.muted
+  }
+
+  /**
+   * A short two-note chime for the volume slider. It follows the same master
+   * gain as everything else, so the player hears exactly the level they set —
+   * and hears nothing while the effects are switched off.
+   */
+  preview(): void {
+    if (!this.ctx || this.muted || this.volume <= 0) return
+    this.tone('square', 660, 880, 0.09, 0.16)
+    this.tone('triangle', 990, 990, 0.14, 0.11, 0.08)
   }
 
   private get now(): number {

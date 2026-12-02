@@ -113,4 +113,33 @@ describe('Renderer', () => {
     renderer.drawIdleDemo(game.world, 1200)
     expect(game.world.flippers.some((f) => f.angle !== f.config.restAngle)).toBe(true)
   })
+
+  it('stops painting floating popups when the setting is off', () => {
+    const game = new Game(7)
+    game.start()
+    // nothing else on this board writes text, so every fillText is a popup
+    game.world.spawnQueue = []
+    game.world.monsters = []
+    game.world.popups.push({ x: 200, y: 300, vy: -40, text: '12', color: '#fff', size: 12, life: 1, maxLife: 1 })
+
+    const canvas = document.createElement('canvas')
+    const renderer = new Renderer(canvas)
+    renderer.resize(450, 2)
+    const texts = () =>
+      contexts.reduce(
+        (total, ctx) =>
+          total +
+          (ctx as unknown as { __calls: string[] }).__calls.filter((call) => call.startsWith('fillText')).length,
+        0,
+      )
+
+    renderer.applySettings({ shake: true, popups: true })
+    renderer.draw(game, 1000)
+    expect(texts()).toBeGreaterThan(0)
+
+    renderer.applySettings({ shake: false, popups: false })
+    const before = texts()
+    expect(() => renderer.draw(game, 1000)).not.toThrow()
+    expect(texts()).toBe(before)
+  })
 })
