@@ -47,13 +47,16 @@ export const FLIPPER_SWING_BOUNCE = 0.28
 /** Castle gate sits at the bottom centre; monsters walk down into it. */
 export const GATE = { cx: 225, top: 736, bottom: 800, halfW: 45 }
 export const GATE_MAX_HP = 100
-/** Gate damage when the last permanent ball drains. */
-export const DRAIN_PENALTY = 2
+/**
+ * Gate damage when the last permanent ball drains. A drain is free: the lost
+ * ball is already the cost, and the castle never takes the hit for it.
+ */
+export const DRAIN_PENALTY = 0
 /**
  * Gate damage for a permanent ball lost while another permanent ball is still
- * on the field. Losing one ball of a multiball hurts, but not like a wipe.
+ * on the field. Also zero — no drain, in any ball count, ever damages the gate.
  */
-export const DRAIN_PENALTY_MULTIBALL = 1
+export const DRAIN_PENALTY_MULTIBALL = 0
 /** Gate HP restored automatically when a boss wave is cleared. */
 export const BOSS_CLEAR_REPAIR = 15
 export const RESPAWN_DELAY = 1.15

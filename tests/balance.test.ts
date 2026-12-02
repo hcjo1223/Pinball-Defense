@@ -246,35 +246,40 @@ describe('multiball count', () => {
   it('replaces a drained ball so the player keeps two', () => {
     const { world } = multiballWorld()
     const gateBefore = world.gate.hp
+    const shakeBefore = world.shake
 
     world.balls[0].x = GATE.cx
     world.balls[0].y = H + 80
     run(world, 0.05)
     expect(permanent(world)).toBe(1)
-    // One ball lost out of a multiball costs the reduced penalty, not a wipe.
-    expect(world.gate.hp).toBe(gateBefore - DRAIN_PENALTY_MULTIBALL)
-    expect(DRAIN_PENALTY_MULTIBALL).toBeLessThan(DRAIN_PENALTY)
+    // One ball lost out of a multiball leaves the gate completely untouched.
+    expect(world.gate.hp).toBe(gateBefore)
+    expect(world.gate.flash).toBe(0)
+    expect(world.shake).toBeLessThanOrEqual(shakeBefore)
 
     run(world, MULTIBALL_RESPAWN_DELAY + 0.2)
     expect(permanent(world)).toBe(2)
-    expect(world.gate.hp).toBe(gateBefore - DRAIN_PENALTY_MULTIBALL)
+    expect(world.gate.hp).toBe(gateBefore)
   })
 
-  it('rebuilds the whole set after every ball drains, charging the gate once', () => {
+  it('rebuilds the whole set after every ball drains, costing the gate nothing', () => {
     const { world } = multiballWorld()
     const gateBefore = world.gate.hp
+    const shakeBefore = world.shake
     for (const ball of world.balls) {
       ball.x = GATE.cx
       ball.y = H + 80
     }
     run(world, 0.05)
     expect(world.balls.length).toBe(0)
-    expect(world.gate.hp).toBe(gateBefore - DRAIN_PENALTY)
+    expect(world.gate.hp).toBe(gateBefore)
+    expect(world.gate.flash).toBe(0)
+    expect(world.shake).toBeLessThanOrEqual(shakeBefore)
 
     run(world, RESPAWN_DELAY + MULTIBALL_RESPAWN_DELAY + 0.5)
     expect(permanent(world)).toBe(2)
-    // One drain, one penalty — no matter how many balls were lost.
-    expect(world.gate.hp).toBe(gateBefore - DRAIN_PENALTY)
+    // A wipe no longer charges the gate at all.
+    expect(world.gate.hp).toBe(gateBefore)
   })
 
   it('does not count temporary split balls toward the multiball set', () => {
@@ -292,7 +297,7 @@ describe('multiball count', () => {
   })
 })
 
-describe('drain penalty with multiball', () => {
+describe('zero drain penalty with multiball', () => {
   const permanent = (world: World) => world.balls.filter((b) => b.ttl === 0).length
 
   function twoBalls(seed = 9) {
@@ -302,27 +307,40 @@ describe('drain penalty with multiball', () => {
     return world
   }
 
-  it('charges the reduced penalty when a ball drains but another stays', () => {
+  it('keeps both drain penalties at zero', () => {
+    expect(DRAIN_PENALTY).toBe(0)
+    expect(DRAIN_PENALTY_MULTIBALL).toBe(0)
+  })
+
+  it('costs nothing when a ball drains but another stays', () => {
     const world = twoBalls()
     const before = world.gate.hp
+    const shakeBefore = world.shake
     world.balls[0].y = H + 80
     run(world, 0.05)
     expect(permanent(world)).toBe(1)
-    expect(world.gate.hp).toBe(before - DRAIN_PENALTY_MULTIBALL)
-    expect(world.drainEvents().some((e) => e.type === 'drain' && e.value === DRAIN_PENALTY_MULTIBALL)).toBe(true)
+    expect(world.gate.hp).toBe(before)
+    expect(world.gate.flash).toBe(0)
+    expect(world.shake).toBeLessThanOrEqual(shakeBefore)
+    // The loss is still announced for the sound, with zero damage attached.
+    expect(world.drainEvents().some((e) => e.type === 'drain' && e.value === 0)).toBe(true)
   })
 
-  it('charges the full penalty on the last permanent ball', () => {
+  it('costs nothing on the last permanent ball', () => {
     const world = twoBalls()
     const before = world.gate.hp
+    const shakeBefore = world.shake
     for (const ball of world.balls) ball.y = H + 80
     run(world, 0.05)
     expect(permanent(world)).toBe(0)
-    // A multiball wiped in one frame is one wipe, not a penalty per ball.
-    expect(world.gate.hp).toBe(before - DRAIN_PENALTY)
+    // Wiping a multiball in one frame is still a free drain.
+    expect(world.gate.hp).toBe(before)
+    expect(world.gate.flash).toBe(0)
+    expect(world.shake).toBeLessThanOrEqual(shakeBefore)
+    expect(world.popups.length).toBe(0)
   })
 
-  it('charges the full penalty when the last permanent ball drains and a temp ball is still flying', () => {
+  it('costs nothing when the last permanent ball drains and a temp ball is still flying', () => {
     const world = twoBalls()
     const before = world.gate.hp
     const temp = createBall(225, 420, 0, 0, world.ballRadius)
@@ -331,7 +349,7 @@ describe('drain penalty with multiball', () => {
     for (const ball of world.balls) if (ball.ttl === 0) ball.y = H + 80
     run(world, 0.05)
     expect(permanent(world)).toBe(0)
-    expect(world.gate.hp).toBe(before - DRAIN_PENALTY)
+    expect(world.gate.hp).toBe(before)
   })
 
   it('never charges the gate for a temporary ball leaving the field', () => {

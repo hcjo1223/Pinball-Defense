@@ -28,6 +28,19 @@ export const FLIPPER_KICK_BASE = 180
 export const FLIPPER_KICK_POWER = 1140
 
 /**
+ * How much of the swing's upward tangent is blended into the contact normal at
+ * the tip. A hit that lands on the round tip end kicks along the capsule normal
+ * alone and skates sideways into the wall; leaning the shot 25~35% toward the
+ * direction the tip is travelling sends it up the field instead.
+ */
+export const FLIPPER_TIP_TANGENT_MIN = 0.25
+export const FLIPPER_TIP_TANGENT_MAX = 0.35
+
+/** The stroke always lifts the ball: the kick direction keeps at least this
+ * much upward component, however the contact normal happens to point. */
+export const FLIPPER_KICK_MIN_UP = 0.35
+
+/**
  * Contact strength along the flipper, where `u` is the distance from the pivot
  * divided by the flipper length (0 = pivot, 1 = tip), read as a fraction of
  * `FLIPPER_KICK_BASE + FLIPPER_KICK_POWER`.
@@ -81,6 +94,54 @@ export function flipperCollisionRadius(radius: number, swinging: boolean): numbe
   return radius + (swinging ? FLIPPER_SWING_REACH : 0)
 }
 
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+/**
+ * Direction a swing kicks the ball.
+ *
+ * The contact normal alone is right for the flat face of the paddle, but on the
+ * rounded tip it points out to the side as much as up, so a tip hit skates into
+ * the wall. The kick is therefore blended toward the direction the surface is
+ * travelling (up the table), more so near the tip or when the normal is mostly
+ * sideways. The result always keeps an upward component, so a swing never sends
+ * the ball sideways or down.
+ */
+export function flipperKickDirection(
+  normal: { nx: number; ny: number },
+  tangent: Vec,
+  u: number,
+): Vec {
+  const tipness = clamp01((u - 0.6) / 0.3)
+  const sideways = clamp01((Math.abs(normal.nx) - 0.45) / 0.4)
+  const share =
+    FLIPPER_TIP_TANGENT_MIN +
+    (FLIPPER_TIP_TANGENT_MAX - FLIPPER_TIP_TANGENT_MIN) * Math.max(tipness, sideways)
+
+  let dx = normal.nx
+  let dy = normal.ny
+  const tangentLength = Math.hypot(tangent.x, tangent.y)
+  if (tangentLength > 1e-6) {
+    dx = normal.nx * (1 - share) + (tangent.x / tangentLength) * share
+    dy = normal.ny * (1 - share) + (tangent.y / tangentLength) * share
+  }
+
+  const length = Math.hypot(dx, dy) || 1
+  dx /= length
+  dy /= length
+
+  // The stroke lifts the ball: if the blend still points sideways or down (a
+  // scrape under the rounded edge), keep the horizontal heading but tilt the
+  // rest of the unit vector upward.
+  if (dy > -FLIPPER_KICK_MIN_UP) {
+    const horizontal = Math.max(-0.93, Math.min(0.93, dx))
+    dx = horizontal
+    dy = -Math.sqrt(1 - horizontal * horizontal)
+  }
+  return { x: dx, y: dy }
+}
+
 /**
  * A rotating flipper. The collision shape is the capsule from `pivot` to `tip`
  * with radius `thickness / 2`; the impulse uses the contact point's velocity
@@ -89,6 +150,8 @@ export function flipperCollisionRadius(radius: number, swinging: boolean): numbe
 export class Flipper {
   readonly config: FlipperConfig
   angle: number
+  /** Angle at the start of the latest update, for the swept collision check. */
+  prevAngle: number
   angularVelocity = 0
   active = false
   lengthScale = 1
@@ -98,6 +161,7 @@ export class Flipper {
   constructor(config: FlipperConfig) {
     this.config = config
     this.angle = config.restAngle
+    this.prevAngle = this.angle
   }
 
   get pivot(): Vec {
@@ -112,11 +176,33 @@ export class Flipper {
     return this.config.thickness / 2
   }
 
-  get tip(): Vec {
+  /** Tip position at an angle; the default is the current one. */
+  tipAt(angle = this.angle): Vec {
     return {
-      x: this.pivot.x + Math.cos(this.angle) * this.length,
-      y: this.pivot.y + Math.sin(this.angle) * this.length,
+      x: this.pivot.x + Math.cos(angle) * this.length,
+      y: this.pivot.y + Math.sin(angle) * this.length,
     }
+  }
+
+  get tip(): Vec {
+    return this.tipAt(this.angle)
+  }
+
+  /**
+   * Angles the flipper passed through in its latest update, oldest first.
+   *
+   * A full-speed swing turns up to ~10° in one 1/120 s step, which moves the
+   * tip ~14 px — more than a ball is wide. Checking only the angle at the end
+   * of the step lets the ball slip through the arc it just swept. Sampling the
+   * arc every `maxArc` radians keeps each gap under a ball radius.
+   */
+  sweepAngles(maxArc = 0.05, maxSamples = 12): number[] {
+    const delta = this.angle - this.prevAngle
+    if (Math.abs(delta) < 1e-6) return [this.angle]
+    const steps = Math.min(maxSamples, Math.max(1, Math.ceil(Math.abs(delta) / maxArc)))
+    const out: number[] = []
+    for (let i = 0; i <= steps; i++) out.push(this.prevAngle + (delta * i) / steps)
+    return out
   }
 
   press(): void {
@@ -130,6 +216,7 @@ export class Flipper {
 
   /** Advances the angle toward the pressed/rest angle at a fixed angular speed. */
   update(dt: number, maxOmega = FLIPPER_MAX_OMEGA): void {
+    this.prevAngle = this.angle
     const target = this.active ? this.config.activeAngle : this.config.restAngle
     const diff = target - this.angle
     const maxStep = maxOmega * dt

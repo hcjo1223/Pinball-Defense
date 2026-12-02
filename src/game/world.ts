@@ -30,8 +30,14 @@ import {
   WALLS,
   W,
 } from './constants'
-import { FLIPPER_MAX_OMEGA, Flipper, flipperCollisionRadius, flipperKickSpeed } from './flipper'
-import { clamp, circleCircle, circleSegment } from './geometry'
+import {
+  FLIPPER_MAX_OMEGA,
+  Flipper,
+  flipperCollisionRadius,
+  flipperKickDirection,
+  flipperKickSpeed,
+} from './flipper'
+import { clamp, circleCircle, circleSegment, type SegmentHit } from './geometry'
 import {
   acceleratorProfile,
   bumperProfile,
@@ -582,10 +588,13 @@ export class World {
   }
 
   /**
-   * Charges the gate for the permanent balls lost this step. One ball lost out
-   * of a multiball costs DRAIN_PENALTY_MULTIBALL; losing the last permanent
-   * ball costs the full DRAIN_PENALTY once, however many balls went down with
-   * it. Temporary balls never charge the gate.
+   * Settles the permanent balls lost this step. A drain is completely free:
+   * both penalties are zero, so the gate keeps its HP and shows no hit
+   * feedback — no red flash, no screen shake, no -n popup. What stays is the
+   * drain cue the player hears and the respawn the loss queues up.
+   *
+   * The wiped/multiball split is kept so a nonzero penalty can be dialled back
+   * in from constants.ts without touching this path.
    */
   private settleDrains(): void {
     if (this.drainedPermanent === 0) return
@@ -594,9 +603,13 @@ export class World {
     const penalty = wiped ? DRAIN_PENALTY : this.drainedPermanent * DRAIN_PENALTY_MULTIBALL
     this.drainedPermanent = 0
 
-    this.gate.hp = Math.max(0, this.gate.hp - penalty)
-    this.gate.flash = Math.max(this.gate.flash, wiped ? 0.5 : 0.3)
-    this.shake = Math.max(this.shake, wiped ? 4 : 2)
+    if (penalty > 0) {
+      this.gate.hp = Math.max(0, this.gate.hp - penalty)
+      this.gate.flash = Math.max(this.gate.flash, wiped ? 0.5 : 0.3)
+      this.shake = Math.max(this.shake, wiped ? 4 : 2)
+    }
+    // The cue fires either way: the loss should still be heard, just not felt
+    // on the gate.
     this.events.push({ type: 'drain', value: penalty })
     if (wiped) {
       this.combo = 0
@@ -696,7 +709,6 @@ export class World {
 
   private collideFlippers(ball: Ball): void {
     this.flippers.forEach((flipper, index) => {
-      const tip = flipper.tip
       const omega = flipper.angularVelocity
       // The two flippers swing in opposite rotational directions; a swing only
       // counts when it drives upward into the ball.
@@ -707,25 +719,30 @@ export class World {
       // further than the art: a stroke that would only graze the rubber still
       // makes contact, so timed presses stop feeling like near misses.
       const reach = flipperCollisionRadius(flipper.radius, swinging)
-      const hit = circleSegment(
-        ball.x,
-        ball.y,
-        ball.r,
-        flipper.pivot.x,
-        flipper.pivot.y,
-        tip.x,
-        tip.y,
-        reach,
-      )
-      if (!hit) return
+
+      // A full-speed swing moves the tip farther in one step than a ball is
+      // wide. The pose at the end of the step is checked first — a ball resting
+      // on the paddle is caught exactly as it always was. Only when that pose
+      // has already moved past the ball is the arc the flipper swept checked,
+      // so a fast stroke cannot slip over the ball between two frames. A
+      // flipper falling back down has only its current pose: it strikes
+      // nothing on the way.
+      const current = this.flipperHit(ball, flipper, flipper.angle, reach)
+      const contacts: SegmentHit[] = current ? [current] : []
+      if (swinging) {
+        for (const angle of flipper.sweepAngles()) {
+          const swept = this.flipperHit(ball, flipper, angle, reach)
+          if (swept) contacts.push(swept)
+        }
+      }
+      if (contacts.length === 0) return
+      // How the ball leaves the paddle is decided from the pose at the end of
+      // the step when it touches; otherwise from the first pose of the arc
+      // that does.
+      const hit = current ?? contacts[0]
 
       ball.x += hit.nx * hit.depth
       ball.y += hit.ny * hit.depth
-
-      // Where the ball met the flipper, as a fraction of its length: 0 at the
-      // pivot, 1 at the tip. This drives how much power the swing delivers.
-      const distFromPivot = Math.hypot(hit.px - flipper.pivot.x, hit.py - flipper.pivot.y)
-      const u = clamp(distFromPivot / Math.max(1, flipper.length), 0, 1)
 
       // The flipper is a solid body, so the ball's own approach bounces off it
       // — softly when the flipper is resting, so the ball settles onto it and
@@ -745,17 +762,54 @@ export class World {
       // It lands once per swing: the flipper keeps rotating through the ball
       // for several frames, and re-applying the impulse each frame would stack
       // the kick until every hit on the face sat at the speed cap.
-      if (swinging && hit.ny < -0.05 && ball.flipSwing.get(index) !== flipper.swingId) {
+      //
+      // The normal test is loose on purpose: a ball resting just under the
+      // rounded edge still gets scooped up by a swing (its kick direction is
+      // forced upward), where `ny < -0.05` used to let that scrape fall dead.
+      //
+      // The contact that kicks is the most upward one of the step: on the face
+      // every pose agrees, but at the tip the end pose can be scraping the side
+      // while an earlier pose of the same stroke met the face — that face
+      // contact is the shot the player made.
+      const kick = contacts.reduce((best, c) => (c.ny < best.ny ? c : best), hit)
+      const kickU = clamp(
+        Math.hypot(kick.px - flipper.pivot.x, kick.py - flipper.pivot.y) / Math.max(1, flipper.length),
+        0,
+        1,
+      )
+      if (swinging && kick.ny < 0.25 && ball.flipSwing.get(index) !== flipper.swingId) {
         const swing = Math.min(Math.abs(omega), FLIPPER_MAX_OMEGA) / FLIPPER_MAX_OMEGA
-        const target = flipperKickSpeed(u, swing) * this.mods.flipperPower
-        const along = ball.vx * hit.nx + ball.vy * hit.ny
+        const target = flipperKickSpeed(kickU, swing) * this.mods.flipperPower
+        // Point the shot up the field rather than along a tip's side normal.
+        const dir = flipperKickDirection(kick, flipper.pointVelocity(kick.px, kick.py), kickU)
+        const along = ball.vx * dir.x + ball.vy * dir.y
         if (along < target) {
           ball.flipSwing.set(index, flipper.swingId)
-          ball.vx += (target - along) * hit.nx
-          ball.vy += (target - along) * hit.ny
+          ball.vx += (target - along) * dir.x
+          ball.vy += (target - along) * dir.y
         }
       }
     })
+  }
+
+  /** Capsule contact with the flipper held at one angle. */
+  private flipperHit(
+    ball: Ball,
+    flipper: Flipper,
+    angle: number,
+    reach: number,
+  ): ReturnType<typeof circleSegment> {
+    const tip = flipper.tipAt(angle)
+    return circleSegment(
+      ball.x,
+      ball.y,
+      ball.r,
+      flipper.pivot.x,
+      flipper.pivot.y,
+      tip.x,
+      tip.y,
+      reach,
+    )
   }
 
   private collideMachines(ball: Ball): void {
