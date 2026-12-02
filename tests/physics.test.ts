@@ -46,7 +46,9 @@ describe('ball physics', () => {
     ball.y = 300
     ball.vx = -700
     ball.vy = 0
-    run(world, 0.1)
+    // Short window: far enough to hit the wall and come back, short enough not
+    // to reach the bumper that sits further down the same side of the field.
+    run(world, 0.03)
     expect(ball.vx).toBeGreaterThan(0)
     expect(ball.x).toBeGreaterThanOrEqual(PLAY.left + ball.r - 0.01)
   })

@@ -7,16 +7,46 @@ export const H = 800
 /** Playfield walls (the ball bounces inside). */
 export const PLAY = { left: 20, right: 430, top: 34 }
 
-export const GRAVITY = 1750
-export const MAX_BALL_SPEED = 1550
+export const GRAVITY = 1500
+export const MAX_BALL_SPEED = 1270
 export const BALL_BASE_R = 8.5
-export const BALL_BASE_DAMAGE = 11
+/** Slightly raised to offset the slower table the softer walls leave behind. */
+export const BALL_BASE_DAMAGE = 12
+
+/**
+ * Restitution of the board's static surfaces. Kept deliberately low: the ball
+ * should carry its arcs instead of firing off every wall, so the player can
+ * read the line and set up the next flipper shot.
+ */
+export const WALL_BOUNCE = {
+  /** Left/right outer walls. */
+  side: 0.48,
+  /** Top wall. */
+  top: 0.42,
+  /** Castle stone (ramps, lane wall, arch). */
+  stone: 0.35,
+  /** One-way gate at the plunger mouth. */
+  gate: 0.35,
+}
+
+/** How much of a monster hit comes back (0.9 used to make the ball ricochet). */
+export const MONSTER_BOUNCE = 0.55
+
+/** Machine housing restitution and the extra kick a bumper adds. */
+export const MACHINE_BOUNCE = 0.45
+export const BUMPER_KICK = 175
+
+/** Restitutions of a flipper that is resting (soft catch) and swinging up. */
+export const FLIPPER_REST_BOUNCE = 0.16
+export const FLIPPER_SWING_BOUNCE = 0.28
 
 /** Castle gate sits at the bottom centre; monsters walk down into it. */
 export const GATE = { cx: 225, top: 736, bottom: 800, halfW: 45 }
 export const GATE_MAX_HP = 100
 export const DRAIN_PENALTY = 2
 export const RESPAWN_DELAY = 1.15
+/** Gap between the shots that top a multiball back up to its full count. */
+export const MULTIBALL_RESPAWN_DELAY = 0.7
 
 /** Monster spawn point at the top of the board. */
 export const SPAWN: Vec = { x: 225, y: 104 }
@@ -54,8 +84,12 @@ export const LANE = {
   plateY: 598,
   /** Spring compression before the shot, in logical units. */
   squash: 11,
-  /** Muzzle speed of a full plunger shot. */
-  speed: 1430,
+  /**
+   * Muzzle speed of a full plunger shot. It has to clear the ~470 px climb to
+   * the arch (about 1190 px/s at this gravity) even at the 0.94 power the
+   * automatic re-shots use, so it sits just over MAX_BALL_SPEED.
+   */
+  speed: 1320,
 }
 
 /** Arch ceiling over the lane mouth: quarter ellipse, top wall -> outer wall. */
