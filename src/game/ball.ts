@@ -19,6 +19,12 @@ export interface Ball {
   spin: number
   /** Seconds spent nearly motionless (used to free a wedged ball). */
   slowT: number
+  /** Held on the plunger spring, waiting for the shot. */
+  held: boolean
+  /** Lateral angle the plunger will fire at. */
+  launchAngle: number
+  /** Seconds this ball has been idle inside the plunger lane. */
+  laneT: number
 }
 
 let nextBallId = 1
@@ -38,6 +44,9 @@ export function createBall(x: number, y: number, vx: number, vy: number, radius 
     hitCooldowns: new Map(),
     spin: Math.random() * Math.PI * 2,
     slowT: 0,
+    held: false,
+    launchAngle: 0,
+    laneT: 0,
   }
 }
 

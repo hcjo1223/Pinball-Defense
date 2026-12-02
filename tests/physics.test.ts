@@ -22,6 +22,8 @@ function run(world: World, seconds: number): void {
 function makeWorld(seed = 3) {
   const world = new World(new RNG(seed))
   const ball = world.launchBall()
+  // Skip the spring charge: tests stage the ball by hand.
+  world.releasePlunger()
   world.drainEvents()
   return { world, ball }
 }
@@ -287,6 +289,7 @@ describe('field machines', () => {
     const world = new World(new RNG(2))
     const furnace = world.installMachine('furnace')!
     const ball = world.launchBall()
+    world.releasePlunger()
     ball.x = furnace.x
     ball.y = furnace.y - 20
     ball.vx = 0
