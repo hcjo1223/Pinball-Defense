@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   DRAIN_PENALTY,
-  DRAIN_PENALTY_MULTIBALL,
   FLIPPER_LEFT,
   GATE_MAX_HP,
   GRAVITY,
@@ -213,33 +212,45 @@ describe('flipper hitbox', () => {
 })
 
 describe('drain and respawn', () => {
-  it('applies a gate penalty, resets the combo and relaunches', () => {
+  it('costs the ball but no gate HP, resets the combo and relaunches', () => {
+    expect(DRAIN_PENALTY).toBe(0)
     const { world, ball } = makeWorld()
     world.combo = 6
     world.comboTimer = 3
     const before = world.gate.hp
+    // The launch's own shake is still decaying; the drain must not add to it.
+    const shakeBefore = world.shake
     ball.y = H + 100
     world.step(STEP)
 
     expect(world.balls.length).toBe(0)
-    expect(world.gate.hp).toBe(before - DRAIN_PENALTY)
+    // A drain is completely free: no gate damage and no hit feedback.
+    expect(world.gate.hp).toBe(before)
+    expect(world.gate.flash).toBe(0)
+    expect(world.shake).toBeLessThanOrEqual(shakeBefore)
+    expect(world.popups.length).toBe(0)
+    // The loss is still heard, and the next ball is still queued.
+    expect(world.drainEvents().some((e) => e.type === 'drain' && e.value === 0)).toBe(true)
     expect(world.combo).toBe(0)
 
     run(world, RESPAWN_DELAY + 0.15)
     expect(world.balls.length).toBe(1)
-    expect(world.gate.hp).toBe(before - DRAIN_PENALTY)
+    expect(world.gate.hp).toBe(before)
   })
 
   it('does not respawn while another ball is still in play', () => {
     const { world, ball } = makeWorld()
     world.addBall()
     expect(world.balls.length).toBe(2)
+    const shakeBefore = world.shake
     ball.y = H + 100
     run(world, RESPAWN_DELAY + 0.2)
     expect(world.balls.length).toBe(1)
-    // Losing one ball of a multiball still costs the gate, but only the
-    // reduced penalty: the player keeps a ball and the field stays alive.
-    expect(world.gate.hp).toBe(GATE_MAX_HP - DRAIN_PENALTY_MULTIBALL)
+    // Losing one ball of a multiball costs the gate nothing either: the player
+    // keeps a ball, the field stays alive, and the gate keeps its HP.
+    expect(world.gate.hp).toBe(GATE_MAX_HP)
+    expect(world.gate.flash).toBe(0)
+    expect(world.shake).toBeLessThanOrEqual(shakeBefore)
   })
 })
 
