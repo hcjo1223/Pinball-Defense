@@ -5,6 +5,7 @@ import {
   GATE_MAX_HP,
   GRAVITY,
   H,
+  MACHINE_SLOTS,
   PATH_INFO,
   PLAY,
   RESPAWN_DELAY,
@@ -317,7 +318,7 @@ describe('monsters', () => {
   it('damages nearby monsters when a bumper is struck', () => {
     const { world, ball } = makeWorld()
     const bumper = world.installMachine('bumper', 4)!
-    expect(bumper.x).toBeCloseTo(132)
+    expect(bumper.x).toBeCloseTo(MACHINE_SLOTS[4].x)
     const monster = createMonster('orc', 1, 1, PATH_INFO[1].cum[5])
     world.monsters.push(monster)
 

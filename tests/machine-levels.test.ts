@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createBall } from '../src/game/ball'
-import { PATH_INFO } from '../src/game/constants'
+import { MACHINE_SLOTS, PATH_INFO } from '../src/game/constants'
 import {
   acceleratorProfile,
   bumperProfile,
@@ -207,14 +207,14 @@ describe('machine levels on the field', () => {
   it('lets the Lv.2 bumper shockwave reach further than Lv.1', () => {
     const lv1 = freshWorld()
     const farOnLv1 = parkMonster(lv1, 1) // 109 units from the bumper: outside Lv.1's 90
-    dropBall(lv1, 86, 200)
+    dropBall(lv1, MACHINE_SLOTS[0].x, 200)
     lv1.step(1 / 120)
     expect(farOnLv1.hp).toBe(999)
 
     const lv2 = freshWorld()
     lv2.upgradeMachine('bumper')
     const farOnLv2 = parkMonster(lv2, 1)
-    dropBall(lv2, 86, 200)
+    dropBall(lv2, MACHINE_SLOTS[0].x, 200)
     lv2.step(1 / 120)
     expect(farOnLv2.hp).toBeCloseTo(999 - 9 * 1.5, 3)
   })
@@ -223,9 +223,9 @@ describe('machine levels on the field', () => {
     const world = freshWorld()
     for (let i = 0; i < 3; i++) world.upgradeMachine('bumper')
     const top = world.machines.find((m) => m.level === 3)!
-    expect(top.x).toBe(86)
+    expect(top.x).toBe(MACHINE_SLOTS[0].x)
     const monster = parkMonster(world, 2) // 70 units away: inside every level
-    dropBall(world, 86, 200)
+    dropBall(world, MACHINE_SLOTS[0].x, 200)
     world.step(1 / 120)
     expect(monster.hp).toBeCloseTo(999 - 9 * 2.2, 3)
     expect(top.pulse).toBeGreaterThan(0)
@@ -316,14 +316,14 @@ describe('machine levels on the field', () => {
   it('passes a piercing ball through a monster instead of bouncing it back', () => {
     const plain = freshWorld(13)
     const plainMonster = parkMonster(plain, 4)
-    const plainBall = dropBall(plain, 121, 452, 500, 0)
+    const plainBall = dropBall(plain, PATH_INFO[1].points[4].x - 23, 452, 500, 0)
     plain.step(1 / 120)
     expect(plainBall.vx).toBeLessThan(0)
     expect(plainMonster.hp).toBeLessThan(999)
 
     const piercing = freshWorld(13)
     const piercedMonster = parkMonster(piercing, 4)
-    const piercedBall = dropBall(piercing, 121, 452, 500, 0)
+    const piercedBall = dropBall(piercing, PATH_INFO[1].points[4].x - 23, 452, 500, 0)
     piercedBall.pierceT = 3
     piercedBall.pierceKnock = 3.2
     piercing.step(1 / 120)

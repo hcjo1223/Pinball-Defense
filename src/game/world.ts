@@ -4,11 +4,11 @@ import {
   ARROW_RADIUS,
   ARROW_KNOCK_SPEED,
   ARROW_SPREAD,
-  FLIPPER_ARROW_COOLDOWN,
   MAX_ARROWS,
-  WALL_ARROW_COOLDOWN,
   arrowTuning,
   createArrow,
+  flipperArrowInterval,
+  wallArrowInterval,
   type Arrow,
   type ArrowSource,
 } from './arrows'
@@ -18,6 +18,7 @@ import {
   BUMPER_KICK,
   DRAIN_PENALTY,
   DRAIN_PENALTY_MULTIBALL,
+  FIELD_CX,
   FLIPPER_LEFT,
   FLIPPER_REST_BOUNCE,
   FLIPPER_RIGHT,
@@ -41,7 +42,6 @@ import {
   WALL_BOUNCE,
   WALL_R,
   WALLS,
-  W,
 } from './constants'
 import {
   FLIPPER_MAX_OMEGA,
@@ -202,6 +202,13 @@ export interface Mods {
   arrowPower: number
   /** Extra bodies an arrow passes through. */
   arrowPierce: number
+  /**
+   * `플리퍼 화살` skill stacks. 0 means the flipper looses no arrows at all —
+   * the skill has to be drafted before a shot does anything but hit the ball.
+   */
+  flipperArrowSkill: number
+  /** `벽면 화살` skill stacks; 0 leaves a wall bounce with no volley. */
+  wallArrowSkill: number
 }
 
 export function defaultMods(): Mods {
@@ -218,6 +225,8 @@ export function defaultMods(): Mods {
     arrowVolley: 0,
     arrowPower: 0,
     arrowPierce: 0,
+    flipperArrowSkill: 0,
+    wallArrowSkill: 0,
   }
 }
 
@@ -612,7 +621,7 @@ export class World {
       ball.anchorX = ball.x
       ball.anchorY = ball.y
       if (stuck) {
-        const towardCenter = ball.x < W / 2 ? 1 : -1
+        const towardCenter = ball.x < FIELD_CX ? 1 : -1
         ball.vx += this.rng.range(150, 260) * towardCenter + this.rng.range(-40, 40)
         ball.vy -= this.rng.range(390, 470)
         this.burst(ball.x, ball.y, '#9ad8ff', 5, 100)
@@ -729,20 +738,20 @@ export class World {
       ball.x = PLAY.left + ball.r
       if (ball.vx < 0) {
         ball.vx = -ball.vx * WALL_BOUNCE.side
-        this.releaseWallArrows(ball.x, ball.y, impact)
+        this.releaseWallArrows(ball, ball.x, ball.y, impact)
       }
     } else if (ball.x + ball.r > PLAY.right) {
       ball.x = PLAY.right - ball.r
       if (ball.vx > 0) {
         ball.vx = -ball.vx * WALL_BOUNCE.side
-        this.releaseWallArrows(ball.x, ball.y, impact)
+        this.releaseWallArrows(ball, ball.x, ball.y, impact)
       }
     }
     if (ball.y - ball.r < PLAY.top) {
       ball.y = PLAY.top + ball.r
       if (ball.vy < 0) {
         ball.vy = -ball.vy * WALL_BOUNCE.top
-        this.releaseWallArrows(ball.x, ball.y, impact)
+        this.releaseWallArrows(ball, ball.x, ball.y, impact)
       }
     }
 
@@ -765,7 +774,7 @@ export class World {
         const e = WALL_BOUNCE.stone
         ball.vx -= (1 + e) * vn * hit.nx
         ball.vy -= (1 + e) * vn * hit.ny
-        this.releaseWallArrows(hit.px, hit.py, impact)
+        this.releaseWallArrows(ball, hit.px, hit.py, impact)
       }
     }
 
@@ -875,7 +884,7 @@ export class World {
           ball.flipSwing.set(index, flipper.swingId)
           ball.vx += (target - along) * dir.x
           ball.vy += (target - along) * dir.y
-          this.releaseFlipperArrows(index)
+          this.releaseFlipperArrows(index, ball)
         }
       }
     })
@@ -1061,9 +1070,14 @@ export class World {
   }
 
   /**
-   * Releases one volley from `(x, y)` at the closest monster. Returns false
-   * when there is nothing to shoot at, so a source never spends its cooldown
-   * (or its sound) on an empty field.
+   * Releases one volley from `(x, y)` along `angle`, fanned by `spread` so a
+   * multi-arrow volley stays a shallow fan around the same line. Nothing is
+   * aimed: a flipper or wall volley takes the ball's own post-impact heading,
+   * so the line the player's shot produced is the line the arrows fly. Only the
+   * ballista, a bought turret, hands in an angle taken from the nearest body.
+   *
+   * Returns false when the field is empty, so a source never spends its
+   * cooldown (or its sound) on a field with nothing on it.
    */
   releaseArrows(
     x: number,
@@ -1072,16 +1086,13 @@ export class World {
     count: number,
     damage: number,
     pierce: number,
+    angle: number,
     spread = ARROW_SPREAD,
   ): boolean {
-    const target = this.nearestMonster(x, y)
-    if (!target) return false
-    const tx = target.x + target.kx
-    const ty = target.y + target.ky
-    const base = Math.atan2(ty - y, tx - x)
+    if (!this.monsters.some((monster) => monster.alive)) return false
     for (let i = 0; i < count; i++) {
       const offset = (i - (count - 1) / 2) * spread
-      const arrow = createArrow(x, y, base + offset, damage, pierce, source)
+      const arrow = createArrow(x, y, angle + offset, damage, pierce, source)
       this.arrows.push(arrow)
     }
     while (this.arrows.length > MAX_ARROWS) this.arrows.shift()
@@ -1090,25 +1101,59 @@ export class World {
     return true
   }
 
-  /** A flipper shot looses a volley from the rubber it just swung. */
-  private releaseFlipperArrows(index: number): void {
-    if (this.flipperArrowCd[index] > 0) return
-    const flipper = this.flippers[index]
-    const tip = flipper.tip
-    const tuning = arrowTuning(this.mods)
-    if (!this.releaseArrows(tip.x, tip.y, 'flipper', tuning.count, tuning.damage, tuning.pierce))
-      return
-    this.flipperArrowCd[index] = FLIPPER_ARROW_COOLDOWN
+  /** Angle from a point to the nearest living monster, or null when empty. */
+  aimAngleAtNearest(x: number, y: number): number | null {
+    const target = this.nearestMonster(x, y)
+    if (!target) return null
+    return Math.atan2(target.y + target.ky - y, target.x + target.kx - x)
   }
 
-  /** A ball that hits stone looses a volley from the point of impact. */
-  private releaseWallArrows(x: number, y: number, impact: number): void {
+  /**
+   * A flipper shot looses a volley from the rubber, straight along the line the
+   * ball leaves on. The `플리퍼 화살` skill has to be drafted first: at zero
+   * stacks a swing only launches the ball.
+   */
+  private releaseFlipperArrows(index: number, ball: Ball): void {
+    const interval = flipperArrowInterval(this.mods.flipperArrowSkill)
+    if (!Number.isFinite(interval)) return
+    if (this.flipperArrowCd[index] > 0) return
+    const speed = Math.hypot(ball.vx, ball.vy)
+    if (speed < 1) return
+    const tip = this.flippers[index].tip
+    const tuning = arrowTuning(this.mods)
+    const angle = Math.atan2(ball.vy, ball.vx)
+    if (
+      !this.releaseArrows(
+        tip.x,
+        tip.y,
+        'flipper',
+        tuning.count,
+        tuning.damage,
+        tuning.pierce,
+        angle,
+      )
+    )
+      return
+    this.flipperArrowCd[index] = interval
+  }
+
+  /**
+   * A ball that hits stone looses a volley from the point of impact, along the
+   * direction it bounces away on. Needs the `벽면 화살` skill.
+   */
+  private releaseWallArrows(ball: Ball, x: number, y: number, impact: number): void {
+    const interval = wallArrowInterval(this.mods.wallArrowSkill)
+    if (!Number.isFinite(interval)) return
     // A ball resting against a wall must not drip arrows: only a real hit counts.
     if (impact < 90) return
     if (this.wallArrowCd > 0) return
+    const speed = Math.hypot(ball.vx, ball.vy)
+    if (speed < 1) return
     const tuning = arrowTuning(this.mods)
-    if (!this.releaseArrows(x, y, 'wall', tuning.count, tuning.damage, tuning.pierce)) return
-    this.wallArrowCd = WALL_ARROW_COOLDOWN
+    const angle = Math.atan2(ball.vy, ball.vx)
+    if (!this.releaseArrows(x, y, 'wall', tuning.count, tuning.damage, tuning.pierce, angle))
+      return
+    this.wallArrowCd = interval
   }
 
   private updateArrows(dt: number): void {
@@ -1286,23 +1331,28 @@ export class World {
         this.bumperPulse(machine, true)
       }
     }
-    // The ballista fires on its own clock and needs no ball at all.
+    // The ballista fires on its own clock and needs no ball at all. It is a
+    // bought turret, so it is the one arrow source that still picks its target.
     if (machine.type === 'ballista') {
       if (machine.cd > 0) return
       const profile = ballistaProfile(machine.level)
       const damage =
         profile.damage * Math.pow(1 + ARROW_DAMAGE_PER_STACK, Math.max(0, this.mods.arrowPower))
+      const muzzleY = machine.y - machine.r - 6
+      const angle = this.aimAngleAtNearest(machine.x, muzzleY)
+      // Nothing to shoot at: the tower keeps its clock at zero and tries again
+      // on the next step, so it never wastes a volley into an empty lane.
+      if (angle === null) return
       const fired = this.releaseArrows(
         machine.x,
-        machine.y - machine.r - 6,
+        muzzleY,
         'ballista',
         profile.count,
         damage,
         profile.pierce,
+        angle,
         0.18,
       )
-      // Nothing to shoot at: the tower keeps its clock at zero and tries again
-      // on the next step, so it never wastes a volley into an empty lane.
       if (!fired) return
       machine.cd = profile.interval
       machine.flash = 1

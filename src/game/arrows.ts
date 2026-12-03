@@ -1,12 +1,18 @@
 /**
  * The arrow system.
  *
- * Three things loose arrows on the field, and the player feels all three from
- * the first wave without buying anything:
+ * Arrows are a support layer the player has to earn:
  *
- * - a flipper shot (the ball leaving the rubber),
- * - a wall bounce (any outer wall or castle ramp),
- * - the ballista tower, which fires on its own clock.
+ * - `플리퍼 화살` (the flipper skill) — a ball leaving the rubber looses a volley
+ *   along the line it was thrown on,
+ * - `벽면 화살` (the wall skill) — a ball bouncing off stone looses a volley along
+ *   the line it bounced away on,
+ * - the ballista tower, a machine that fires on its own clock.
+ *
+ * Neither player-driven volley aims: a flipper or wall volley flies straight out
+ * on the ball's post-impact velocity, so the player's shot decides the line and
+ * a volley is a reward for reading the table rather than an auto-aim turret.
+ * Only the ballista, a bought turret, picks its target.
  *
  * Arrows are simulated in the world (`World.updateArrows`) and drawn by the
  * renderer as a pixel shaft with a trail, so nothing here touches the canvas.
@@ -49,9 +55,27 @@ export const ARROW_BASE_DAMAGE = 14
 export const ARROW_DAMAGE_PER_STACK = 0.35
 /** Speed handed to a monster's knockback impulse when an arrow lands. */
 export const ARROW_KNOCK_SPEED = 340
-/** Minimum gap between the arrows a flipper shot and a wall bounce release. */
+/**
+ * Gap between the arrows a flipper shot and a wall bounce release, at the first
+ * skill stack. A second stack tightens both clocks (see the interval helpers),
+ * which is what makes the skill worth taking twice.
+ */
 export const FLIPPER_ARROW_COOLDOWN = 0.9
 export const WALL_ARROW_COOLDOWN = 1.3
+/** Each extra stack multiplies the gap by this (0.9 -> 0.63 / 1.3 -> 0.91). */
+export const ARROW_COOLDOWN_PER_STACK = 0.7
+
+/** Release gap of a flipper volley at the given skill stacks (0 = no skill). */
+export function flipperArrowInterval(stacks: number): number {
+  if (stacks <= 0) return Infinity
+  return FLIPPER_ARROW_COOLDOWN * Math.pow(ARROW_COOLDOWN_PER_STACK, stacks - 1)
+}
+
+/** Release gap of a wall volley at the given skill stacks (0 = no skill). */
+export function wallArrowInterval(stacks: number): number {
+  if (stacks <= 0) return Infinity
+  return WALL_ARROW_COOLDOWN * Math.pow(ARROW_COOLDOWN_PER_STACK, stacks - 1)
+}
 /** Angular gap between the arrows of one volley. */
 export const ARROW_SPREAD = 0.13
 /** Hard cap on live arrows, so a maxed board can never flood the field. */

@@ -11,6 +11,7 @@ import { SpriteSheet, blitSprite } from '../src/render/SpriteSheet'
 import { DOT_W, DOT_H, dotBox, dotLine, dotDisc, fillDots, snap } from '../src/render/pixels'
 import { BALL_MAP, BALL_PALETTES, buildSpriteLibrary, discMap, portalMap } from '../src/render/sprites'
 import { laneDistance } from '../src/render/tiles'
+import { PATH_INFO } from '../src/game/constants'
 
 interface Recorder {
   rects: number[][]
@@ -266,8 +267,12 @@ describe('procedural art', () => {
 
 describe('terrain lanes', () => {
   it('is on the lane at the path points and off it beside them', () => {
-    expect(laneDistance(113, 52)).toBeLessThan(0.6)
-    expect(laneDistance(104, 202)).toBeLessThan(1.5)
+    // The lanes are painted from the same PATH_INFO the monsters walk, so a
+    // sample at a walkway point (converted to the dot grid) sits on the dirt.
+    const centre = PATH_INFO[0].points[0]
+    const mid = PATH_INFO[0].points[3]
+    expect(laneDistance(snap(centre.x), snap(centre.y))).toBeLessThan(0.6)
+    expect(laneDistance(snap(mid.x), snap(mid.y))).toBeLessThan(1.5)
     expect(laneDistance(20, 200)).toBeGreaterThan(30)
   })
 })

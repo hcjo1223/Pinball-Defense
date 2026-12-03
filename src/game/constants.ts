@@ -7,6 +7,65 @@ export const H = 800
 /** Playfield walls (the ball bounces inside). */
 export const PLAY = { left: 20, right: 430, top: 34 }
 
+/**
+ * Every castle wall is a capsule of this radius, and the stone art is painted
+ * to the same surface, so what the player sees is exactly what the ball hits.
+ */
+export const WALL_R = 5.5
+
+export interface WallSeg {
+  ax: number
+  ay: number
+  bx: number
+  by: number
+  r: number
+}
+
+/**
+ * The plunger (shooter) lane: a narrow channel along the right edge, walled off
+ * from the playfield by the inner wall. The shot climbs the lane, hits the arch
+ * over the mouth, and drops into the top-right of the field.
+ */
+export const LANE = {
+  /** Centreline of the lane's inner wall (the field's right boundary). */
+  innerX: 394,
+  /** Ball centre line inside the lane. */
+  cx: 415,
+  /** Top end of the inner wall: the one-way mouth opens above this. */
+  mouthY: 140,
+  /**
+   * Bottom end of the lane's inner wall. It sits below the lane floor, so the
+   * wall runs past the point where the lower-right ramp leans into it
+   * (`RAMP_RIGHT.ay` = 666.375) and the two always meet without a gap.
+   */
+  baseY: 674,
+  /** Lane floor (spring base) and the spring plate the ball rests on. */
+  floorY: 624,
+  plateY: 598,
+  /** Spring compression before the shot, in logical units. */
+  squash: 11,
+  /**
+   * Muzzle speed of a full plunger shot. It has to clear the ~470 px climb to
+   * the arch (about 1190 px/s at this gravity) even at the 0.94 power the
+   * automatic re-shots use, so it sits just over MAX_BALL_SPEED.
+   */
+  speed: 1320,
+}
+
+/**
+ * The playfield, measured by the surfaces the ball actually touches.
+ *
+ * The board is 450 wide, but 40 of those units are the plunger lane. The ball
+ * plays between the left wall (`PLAY.left` = 20) and the field-facing face of
+ * the lane wall (`LANE.innerX - WALL_R` = 388.5), so the play area's centre is
+ * 204.25 — not the board's 225. Everything the player sees mirror-symmetric
+ * (gate, portal, walkways, flippers, ramps, machine sockets) is hung off
+ * `FIELD_CX`, so the field reads as an even left/right half with the lane
+ * standing outside it.
+ */
+export const FIELD_RIGHT = LANE.innerX - WALL_R
+export const FIELD_CX = (PLAY.left + FIELD_RIGHT) / 2
+
 export const GRAVITY = 1500
 export const MAX_BALL_SPEED = 1270
 export const BALL_BASE_R = 8.5
@@ -45,7 +104,10 @@ export const FLIPPER_REST_BOUNCE = 0.16
 export const FLIPPER_SWING_BOUNCE = 0.28
 
 /** Castle gate sits at the bottom centre; monsters walk down into it. */
-export const GATE = { cx: 225, top: 736, bottom: 800, halfW: 45 }
+export const GATE = { cx: FIELD_CX, top: 736, bottom: 800, halfW: 45 }
+/** Gate posts: the ramps run into these, and the drain sits between them. */
+export const GATE_POST_LEFT = GATE.cx - GATE.halfW
+export const GATE_POST_RIGHT = GATE.cx + GATE.halfW
 export const GATE_MAX_HP = 100
 /**
  * Gate damage when the last permanent ball drains. A drain is free: the lost
@@ -63,8 +125,8 @@ export const RESPAWN_DELAY = 1.15
 /** Gap between the shots that top a multiball back up to its full count. */
 export const MULTIBALL_RESPAWN_DELAY = 0.7
 
-/** Monster spawn point at the top of the board. */
-export const SPAWN: Vec = { x: 225, y: 104 }
+/** Monster spawn point at the top of the playfield, on the centre line. */
+export const SPAWN: Vec = { x: FIELD_CX, y: 104 }
 
 /**
  * Monster release rate against the base pacing: the gap between spawns is
@@ -74,51 +136,6 @@ export const SPAWN: Vec = { x: 225, y: 104 }
  * shot between packs. Walk speed (the PR #5 balance) is untouched.
  */
 export const SPAWN_RATE = 0.85
-
-/**
- * Every castle wall is a capsule of this radius, and the stone art is painted
- * to the same surface, so what the player sees is exactly what the ball hits.
- */
-export const WALL_R = 5.5
-
-export interface WallSeg {
-  ax: number
-  ay: number
-  bx: number
-  by: number
-  r: number
-}
-
-/**
- * The plunger (shooter) lane: a narrow channel along the right edge, walled off
- * from the playfield by the inner wall. The shot climbs the lane, hits the arch
- * over the mouth, and drops into the top-right of the field.
- */
-export const LANE = {
-  /** Centreline of the lane's inner wall (the field's right boundary). */
-  innerX: 394,
-  /** Ball centre line inside the lane. */
-  cx: 415,
-  /** Top end of the inner wall: the one-way mouth opens above this. */
-  mouthY: 140,
-  /**
-   * Where the inner wall meets the lower-right ramp. It sits below the lane
-   * floor since the gentle-ramp pass: the ramp now starts at the field's
-   * bottom-right corner (y 674) instead of half way up the lane.
-   */
-  baseY: 674,
-  /** Lane floor (spring base) and the spring plate the ball rests on. */
-  floorY: 624,
-  plateY: 598,
-  /** Spring compression before the shot, in logical units. */
-  squash: 11,
-  /**
-   * Muzzle speed of a full plunger shot. It has to clear the ~470 px climb to
-   * the arch (about 1190 px/s at this gravity) even at the 0.94 power the
-   * automatic re-shots use, so it sits just over MAX_BALL_SPEED.
-   */
-  speed: 1320,
-}
 
 /** Arch ceiling over the lane mouth: quarter ellipse, top wall -> outer wall. */
 export const ARCH: Vec[] = (() => {
@@ -167,14 +184,29 @@ const archWalls: WallSeg[] = ARCH.slice(1).map((point, index) => ({
  * gravity (~670 px/s²) instead of 0.67 (~1000 px/s²) and arrives about a
  * quarter slower, with a much longer read on the line.
  *
- * Left:  (20, 656) -> (180, 736) through (140, 716).
- * Right: (394, 674) -> (270, 736) through (310, 716).
+ * Since the symmetric-field pass both ramps are one measurement mirrored in
+ * `FIELD_CX`: same length (139.25 horizontally), same 26.6° slope, and the same
+ * drop to the gate posts at `FIELD_CX ± GATE.halfW`:
+ *
+ * Left:  (20, 666.375) -> (159.25, 736) through the left pivot (119.25, 716).
+ * Right: (388.5, 666.375) -> (249.25, 736) through the right pivot (289.25, 716).
  *
  * `tiles.ts` paints the castle bulk from these same two segments, so the
  * masonry and the surface the ball rolls on can never drift apart.
  */
-export const RAMP_LEFT = { ax: PLAY.left, ay: 656, bx: 180, by: 736 }
-export const RAMP_RIGHT = { ax: LANE.innerX, ay: LANE.baseY, bx: 270, by: 736 }
+export const RAMP_SLOPE = 0.5
+export const RAMP_LEFT = {
+  ax: PLAY.left,
+  ay: GATE.top - (GATE_POST_LEFT - PLAY.left) * RAMP_SLOPE,
+  bx: GATE_POST_LEFT,
+  by: GATE.top,
+}
+export const RAMP_RIGHT = {
+  ax: FIELD_RIGHT,
+  ay: GATE.top - (FIELD_RIGHT - GATE_POST_RIGHT) * RAMP_SLOPE,
+  bx: GATE_POST_RIGHT,
+  by: GATE.top,
+}
 
 /**
  * Stone walls of the lower castle. The ramps run straight from the outer walls
@@ -185,10 +217,10 @@ export const WALLS: WallSeg[] = [
   // lower-left ramp: outer wall -> gate post
   { ...RAMP_LEFT, r: WALL_R },
   // gate posts: keep the drained ball between the posts under the wall
-  { ax: 180, ay: 736, bx: 180, by: 812, r: 4 },
+  { ax: GATE_POST_LEFT, ay: GATE.top, bx: GATE_POST_LEFT, by: 812, r: 4 },
   // lower-right ramp: lane wall base -> gate post
   { ...RAMP_RIGHT, r: WALL_R },
-  { ax: 270, ay: 736, bx: 270, by: 812, r: 4 },
+  { ax: GATE_POST_RIGHT, ay: GATE.top, bx: GATE_POST_RIGHT, by: 812, r: 4 },
   // plunger lane inner wall
   { ax: LANE.innerX, ay: LANE.baseY, bx: LANE.innerX, by: LANE.mouthY, r: WALL_R },
   // plunger lane floor (the spring base)
@@ -211,10 +243,12 @@ export const PLUNGER_RECOIL = 0.2
  * Flippers sit 16 units lower and rest almost level with the new ramps (21°
  * against the ramp's 26.6°), so the ball settles onto the rubber and stays
  * put for the shot instead of skidding off the tip. The tips still meet in
- * front of the gate with a one-ball drain between them.
+ * front of the gate with a one-ball drain between them, and both pivots sit the
+ * same 85 units either side of `FIELD_CX`, exactly on their ramp.
  */
+export const FLIPPER_PIVOT_X = 85
 export const FLIPPER_LEFT = {
-  pivot: { x: 140, y: 716 },
+  pivot: { x: FIELD_CX - FLIPPER_PIVOT_X, y: 716 },
   length: 71,
   thickness: 15,
   restAngle: 0.42,
@@ -222,44 +256,35 @@ export const FLIPPER_LEFT = {
 }
 
 export const FLIPPER_RIGHT = {
-  pivot: { x: 310, y: 716 },
+  pivot: { x: FIELD_CX + FLIPPER_PIVOT_X, y: 716 },
   length: 71,
   thickness: 15,
   restAngle: Math.PI - 0.42,
   activeAngle: Math.PI + 0.76,
 }
 
-/** Monster walkways: centre lane plus mirrored side lanes. */
+/**
+ * Monster walkways: centre lane plus mirrored side lanes.
+ *
+ * Each walkway is written as an offset from `FIELD_CX`, and the right lane is
+ * the left one negated, so the three lanes are a perfect mirror pair around the
+ * playfield's centre line by construction (checked in `tests/layout.test.ts`).
+ */
+const CENTER_PATH_DX = [0, 0, 0, 0, 0, 0, 0]
+const CENTER_PATH_Y = [104, 186, 262, 404, 520, 640, 744]
+const SIDE_PATH_DX = [0, -39, -77, -85, -81, -57, -21, 0]
+const SIDE_PATH_Y = [104, 156, 232, 344, 452, 556, 672, 744]
+
+const walkway = (dx: number[], ys: number[]): Vec[] =>
+  ys.map((y, i) => ({ x: FIELD_CX + dx[i], y }))
+
 export const PATHS: Vec[][] = [
-  [
-    { x: 225, y: 104 },
-    { x: 225, y: 186 },
-    { x: 206, y: 262 },
-    { x: 208, y: 404 },
-    { x: 216, y: 520 },
-    { x: 225, y: 640 },
-    { x: 225, y: 744 },
-  ],
-  [
-    { x: 225, y: 104 },
-    { x: 186, y: 156 },
-    { x: 148, y: 232 },
-    { x: 140, y: 344 },
-    { x: 144, y: 452 },
-    { x: 168, y: 556 },
-    { x: 204, y: 672 },
-    { x: 225, y: 744 },
-  ],
-  [
-    { x: 225, y: 104 },
-    { x: 260, y: 156 },
-    { x: 296, y: 232 },
-    { x: 304, y: 344 },
-    { x: 300, y: 452 },
-    { x: 276, y: 556 },
-    { x: 242, y: 672 },
-    { x: 225, y: 744 },
-  ],
+  walkway(CENTER_PATH_DX, CENTER_PATH_Y),
+  walkway(SIDE_PATH_DX, SIDE_PATH_Y),
+  walkway(
+    SIDE_PATH_DX.map((dx) => -dx),
+    SIDE_PATH_Y,
+  ),
 ]
 
 export const LANE_NAMES = ['중앙', '좌측', '우측'] as const
@@ -307,13 +332,16 @@ export function samplePath(index: number, s: number): Vec {
  * one. Lower: inboard, above the flippers, so the ball keeps meeting hardware
  * on its way down. Every slot is at least a machine radius clear of the three
  * walkways (checked in `tests/layout.test.ts`), so the crowd never walks
- * through the housing.
+ * through the housing. Each tier is one offset from `FIELD_CX` used on both
+ * sides, so the six sockets are an exact left/right mirror.
  */
-export const MACHINE_SLOTS: Vec[] = [
-  { x: 86, y: 200 },
-  { x: 330, y: 200 },
-  { x: 92, y: 392 },
-  { x: 346, y: 392 },
-  { x: 132, y: 580 },
-  { x: 314, y: 580 },
+const SLOT_TIERS = [
+  { dx: 139, y: 200 },
+  { dx: 133, y: 392 },
+  { dx: 93, y: 580 },
 ]
+
+export const MACHINE_SLOTS: Vec[] = SLOT_TIERS.flatMap(({ dx, y }) => [
+  { x: FIELD_CX - dx, y },
+  { x: FIELD_CX + dx, y },
+])
