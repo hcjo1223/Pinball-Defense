@@ -11,6 +11,8 @@
  * static board is cached in `./tiles`' `paintBoard`.
  */
 import {
+  FIELD_CX,
+  FIELD_RIGHT,
   FLIPPER_LEFT,
   FLIPPER_RIGHT,
   GATE,
@@ -18,6 +20,8 @@ import {
   LANE,
   MACHINE_SLOTS,
   PLAY,
+  RAMP_LEFT,
+  RAMP_SLOPE,
   SPAWN,
   W,
   WALL_R,
@@ -362,21 +366,29 @@ export class Renderer {
     fillDots(p, GATE_DOTS.cx - 2, bottom - 8, 4, 2)
     fillDots(p, GATE_DOTS.cx - 1, bottom - 6, 2, 3)
 
-    // torches flanking the gate, standing on the castle ramps
+    // torches flanking the gate, standing on the castle ramps: one measurement
+    // mirrored in FIELD_CX, so the pair sits the same distance either side. The
+    // height is taken off the ramp line itself (minus the stone coping), so the
+    // flame always sits on the masonry rather than half inside it. Everything
+    // here is drawn in dot space, the same space the sprite sits in.
     const flameFrame = Math.floor(now / 140) % 4
-    for (const [tx, torchY] of [
-      [84, 352],
-      [141, 352],
-    ] as const) {
+    const torchX = 120
+    for (const tx of [FIELD_CX - torchX, FIELD_CX + torchX] as const) {
+      // same distance in from the near wall on either side, so the two flames
+      // stand at the same height on their mirrored ramps
+      const fromWall = Math.min(tx - PLAY.left, FIELD_RIGHT - tx)
+      const torchY = RAMP_LEFT.ay + fromWall * RAMP_SLOPE - 9
+      const dx = snap(tx)
+      const dy = snap(torchY)
       p.fillStyle = '#20252c'
-      p.fillRect(tx - 1, torchY + 4, 3, 6)
+      p.fillRect(dx - 1, dy + 1, 2, 4)
       p.fillStyle = '#5b6470'
-      p.fillRect(tx - 2, torchY + 3, 5, 1)
+      p.fillRect(dx - 2, dy + 1, 4, 1)
       p.globalAlpha = 0.55 + Math.sin(now * 0.017 + tx) * 0.2
       p.fillStyle = 'rgba(255, 178, 88, 0.6)'
-      dotDisc(p, tx, torchY, 6)
+      dotDisc(p, dx, dy - 1, 3)
       p.globalAlpha = 1
-      blitSprite(p, this.art.torch.frames[flameFrame].sprite, tx, torchY - 2)
+      blitSprite(p, this.art.torch.frames[flameFrame].sprite, dx, dy - 3)
     }
   }
 

@@ -196,9 +196,31 @@ export const UPGRADES: UpgradeCard[] = [
     },
   },
   {
+    id: 'flipper_arrow',
+    title: '플리퍼 화살',
+    desc: '플리퍼로 공을 차면 튕겨 나간 방향 그대로 화살이 날아간다. 2중첩이면 쿨다운 단축.',
+    icon: '🦾',
+    weight: 11,
+    maxStacks: 2,
+    apply: (world) => {
+      world.mods.flipperArrowSkill += 1
+    },
+  },
+  {
+    id: 'wall_arrow',
+    title: '벽면 화살',
+    desc: '공이 벽·성벽에 부딪히면 튕겨 나간 방향으로 화살이 날아간다. 2중첩이면 쿨다운 단축.',
+    icon: '🧱',
+    weight: 10,
+    maxStacks: 2,
+    apply: (world) => {
+      world.mods.wallArrowSkill += 1
+    },
+  },
+  {
     id: 'arrow_volley',
     title: '다발 화살',
-    desc: '플리퍼·벽·석궁이 쏘는 화살이 1발 더 늘어난다.',
+    desc: '플리퍼·벽면 화살과 석궁 화살이 1발씩 더 늘어난다.',
     icon: '🏹',
     weight: 10,
     maxStacks: 3,

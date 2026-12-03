@@ -58,13 +58,13 @@ describe('flipper swing sweep', () => {
     // pose at the start of the step and the pose at the end are more than a
     // ball away from it. Only the arc the capsule travelled through reaches it
     // — the old single-pose check whiffed. The spot follows the flipper's
-    // gentle-ramp pose (pivot 140,716, rest 0.42, length 71).
+    // gentle-ramp pose (pivot 119.25,716, rest 0.42, length 71).
     const { world, ball } = worldWithBall()
     const flipper = world.flippers[0]
     const rest = flipper.angle
     const reach = flipperCollisionRadius(flipper.radius, true) + ball.r
 
-    ball.x = 226
+    ball.x = 205.25
     ball.y = 718
     ball.vx = 0
     ball.vy = 0

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PATH_INFO, SPAWN_RATE, samplePath } from '../src/game/constants'
+import { FIELD_CX, PATH_INFO, SPAWN_RATE, samplePath } from '../src/game/constants'
 import { monsterStats } from '../src/game/monster'
 import { RNG } from '../src/game/rng'
 import {
@@ -140,7 +140,7 @@ describe('samplePath', () => {
     const start = samplePath(0, -50)
     const end = samplePath(0, 100000)
     expect(start.x).toBeCloseTo(PATH_INFO[0].points[0].x)
-    expect(end.x).toBeCloseTo(225)
+    expect(end.x).toBeCloseTo(FIELD_CX)
     expect(end.y).toBeCloseTo(744)
   })
 

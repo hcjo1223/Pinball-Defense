@@ -11,18 +11,30 @@
  * against, so the top of the masonry and the surface the ball bounces off are
  * the same line.
  */
-import { ARCH, LANE, LANE_GATE, PATH_INFO, PLAY, RAMP_LEFT, RAMP_RIGHT, WALLS, WALL_R } from '../game/constants'
+import {
+  ARCH,
+  FIELD_CX,
+  GATE,
+  LANE,
+  LANE_GATE,
+  PATH_INFO,
+  PLAY,
+  RAMP_LEFT,
+  RAMP_RIGHT,
+  WALLS,
+  WALL_R,
+} from '../game/constants'
 import { DOT_H, DOT_W, dotLine, fillDots, hash01, snap, strokeDots } from './pixels'
 
 export const TILE = 16
 
-/** Gate opening in dots (mirrors constants.GATE: cx 225, halfW 45, top 736). */
+/** Gate opening in dots, straight from the physics gate (never a copy of it). */
 export const GATE_DOTS = {
-  left: snap(225 - 45),
-  right: snap(225 + 45),
-  top: snap(736),
-  bottom: snap(800),
-  cx: snap(225),
+  left: snap(GATE.cx - GATE.halfW),
+  right: snap(GATE.cx + GATE.halfW),
+  top: snap(GATE.top),
+  bottom: snap(GATE.bottom),
+  cx: snap(GATE.cx),
 }
 
 /**
@@ -84,7 +96,7 @@ const LANE_HALF_NARROW = 5.2
 const LANE_EDGE_PAD = 2.5
 
 /** Point inside the playfield: used to decide which side of a wall is "up". */
-const FIELD_ANCHOR: DPoint = { x: snap(215), y: snap(470) }
+const FIELD_ANCHOR: DPoint = { x: snap(FIELD_CX), y: snap(470) }
 
 /** Lanes taper where they fan out of the portal so all three stay legible. */
 function laneHalfWidth(y: number): number {
