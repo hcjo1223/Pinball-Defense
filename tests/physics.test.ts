@@ -317,12 +317,12 @@ describe('monsters', () => {
   it('damages nearby monsters when a bumper is struck', () => {
     const { world, ball } = makeWorld()
     const bumper = world.installMachine('bumper', 4)!
-    expect(bumper.x).toBeCloseTo(104)
-    const monster = createMonster('orc', 1, 1, 470)
+    expect(bumper.x).toBeCloseTo(132)
+    const monster = createMonster('orc', 1, 1, PATH_INFO[1].cum[5])
     world.monsters.push(monster)
 
     ball.x = bumper.x
-    ball.y = 500
+    ball.y = bumper.y - 80
     ball.vx = 0
     ball.vy = 600
 

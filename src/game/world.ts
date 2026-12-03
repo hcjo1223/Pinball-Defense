@@ -1,5 +1,18 @@
 import { createBall, resetBallIds, type Ball } from './ball'
 import {
+  ARROW_DAMAGE_PER_STACK,
+  ARROW_RADIUS,
+  ARROW_KNOCK_SPEED,
+  ARROW_SPREAD,
+  FLIPPER_ARROW_COOLDOWN,
+  MAX_ARROWS,
+  WALL_ARROW_COOLDOWN,
+  arrowTuning,
+  createArrow,
+  type Arrow,
+  type ArrowSource,
+} from './arrows'
+import {
   BALL_BASE_DAMAGE,
   BALL_BASE_R,
   BUMPER_KICK,
@@ -40,6 +53,7 @@ import {
 import { clamp, circleCircle, circleSegment, type SegmentHit } from './geometry'
 import {
   acceleratorProfile,
+  ballistaProfile,
   bumperProfile,
   clampLevel,
   coilProfile,
@@ -76,6 +90,8 @@ export type GameEventType =
   | 'coil'
   | 'furnace'
   | 'accelerator'
+  | 'arrow'
+  | 'pierce'
   | 'hit'
   | 'kill'
   | 'gateHit'
@@ -154,6 +170,21 @@ export interface Shockwave {
   color: string
 }
 
+/**
+ * A short bright streak left behind when the ball punches straight through a
+ * monster it just killed. `angle` is the ball's heading, so the slash reads as
+ * the line the ball is travelling on.
+ */
+export interface Slash {
+  x: number
+  y: number
+  angle: number
+  len: number
+  life: number
+  maxLife: number
+  color: string
+}
+
 /** Player-wide permanent modifiers, driven by the roguelite upgrade cards. */
 export interface Mods {
   ballDamage: number
@@ -165,6 +196,12 @@ export interface Mods {
   fireLevel: number
   chainLevel: number
   splitLevel: number
+  /** Extra arrows in every flipper / wall / ballista volley. */
+  arrowVolley: number
+  /** Damage stacks for every arrow (see `arrowTuning`). */
+  arrowPower: number
+  /** Extra bodies an arrow passes through. */
+  arrowPierce: number
 }
 
 export function defaultMods(): Mods {
@@ -178,6 +215,9 @@ export function defaultMods(): Mods {
     fireLevel: 0,
     chainLevel: 0,
     splitLevel: 0,
+    arrowVolley: 0,
+    arrowPower: 0,
+    arrowPierce: 0,
   }
 }
 
@@ -204,10 +244,20 @@ export class World {
   popups: Popup[] = []
   arcs: Arc[] = []
   shockwaves: Shockwave[] = []
+  slashes: Slash[] = []
+  arrows: Arrow[] = []
   events: GameEvent[] = []
 
   gate = { hp: GATE_MAX_HP, maxHp: GATE_MAX_HP, flash: 0 }
   plunger: Plunger = { phase: 'idle', t: 0, squash: 0 }
+
+  /** Per-flipper gap between arrow releases (a shot releases one volley). */
+  flipperArrowCd: [number, number] = [0, 0]
+  /** Shared gap between the arrows released by wall bounces. */
+  wallArrowCd = 0
+  /** How many monsters the ball has punched straight through this run. */
+  pierceKills = 0
+  arrowShots = 0
 
   spawnQueue: SpawnEntry[] = []
   wave = 0
@@ -486,6 +536,9 @@ export class World {
     this.gate.flash = Math.max(0, this.gate.flash - dt * 2.2)
     this.nudgeCd = Math.max(0, this.nudgeCd - dt)
     this.comboTimer = Math.max(0, this.comboTimer - dt)
+    this.flipperArrowCd[0] = Math.max(0, this.flipperArrowCd[0] - dt)
+    this.flipperArrowCd[1] = Math.max(0, this.flipperArrowCd[1] - dt)
+    this.wallArrowCd = Math.max(0, this.wallArrowCd - dt)
     if (this.comboTimer === 0) this.combo = 0
 
     this.spawnDue()
@@ -499,6 +552,7 @@ export class World {
       this.updateMachineTimers(machine, dt)
     }
     for (const ball of this.balls) this.updateBall(ball, dt)
+    this.updateArrows(dt)
     this.balls = this.balls.filter((b) => b.alive)
     this.monsters = this.monsters.filter((m) => m.alive)
     this.updateEffects(dt)
@@ -670,16 +724,26 @@ export class World {
   // -------------------------------------------------------------- collisions
 
   private collideWalls(ball: Ball): void {
+    const impact = Math.hypot(ball.vx, ball.vy)
     if (ball.x - ball.r < PLAY.left) {
       ball.x = PLAY.left + ball.r
-      if (ball.vx < 0) ball.vx = -ball.vx * WALL_BOUNCE.side
+      if (ball.vx < 0) {
+        ball.vx = -ball.vx * WALL_BOUNCE.side
+        this.releaseWallArrows(ball.x, ball.y, impact)
+      }
     } else if (ball.x + ball.r > PLAY.right) {
       ball.x = PLAY.right - ball.r
-      if (ball.vx > 0) ball.vx = -ball.vx * WALL_BOUNCE.side
+      if (ball.vx > 0) {
+        ball.vx = -ball.vx * WALL_BOUNCE.side
+        this.releaseWallArrows(ball.x, ball.y, impact)
+      }
     }
     if (ball.y - ball.r < PLAY.top) {
       ball.y = PLAY.top + ball.r
-      if (ball.vy < 0) ball.vy = -ball.vy * WALL_BOUNCE.top
+      if (ball.vy < 0) {
+        ball.vy = -ball.vy * WALL_BOUNCE.top
+        this.releaseWallArrows(ball.x, ball.y, impact)
+      }
     }
 
     for (const wall of WALLS) {
@@ -701,6 +765,7 @@ export class World {
         const e = WALL_BOUNCE.stone
         ball.vx -= (1 + e) * vn * hit.nx
         ball.vy -= (1 + e) * vn * hit.ny
+        this.releaseWallArrows(hit.px, hit.py, impact)
       }
     }
 
@@ -810,6 +875,7 @@ export class World {
           ball.flipSwing.set(index, flipper.swingId)
           ball.vx += (target - along) * dir.x
           ball.vy += (target - along) * dir.y
+          this.releaseFlipperArrows(index)
         }
       }
     })
@@ -912,38 +978,175 @@ export class World {
       const hit = circleCircle(ball.x, ball.y, ball.r, mx, my, monster.r + 3)
       if (!hit) continue
 
-      // A piercing ball (accelerator Lv.2+) goes straight through: it still
-      // deals damage and shoves the monster aside, but is never bounced back.
-      if (ball.pierceT > 0) {
-        const cd = ball.hitCooldowns.get(monster.id) ?? 0
-        if (cd <= 0) {
-          ball.hitCooldowns.set(monster.id, 0.09)
-          const speed = Math.hypot(ball.vx, ball.vy)
-          this.hitMonster(monster, this.rollDamage(ball, speed), hit.nx, hit.ny, speed)
+      const cd = ball.hitCooldowns.get(monster.id) ?? 0
+      let killed = false
+      if (cd <= 0) {
+        ball.hitCooldowns.set(monster.id, 0.09)
+        const speed = Math.hypot(ball.vx, ball.vy)
+        this.hitMonster(monster, this.rollDamage(ball, speed), hit.nx, hit.ny, speed)
+        killed = !monster.alive
+        // A piercing ball (accelerator Lv.2+) shoves each body aside without
+        // ever being bounced back.
+        if (ball.pierceT > 0) {
           const resist = knockbackResist(monster.type)
           const knock = (ball.pierceKnock || 3.2) * this.mods.knockback * resist
           monster.kx += hit.nx * knock
           monster.ky += hit.ny * knock
         }
+      }
+      if (ball.pierceT > 0) continue
+
+      // PIERCE ON KILL: a body that dies to this touch no longer bounces the
+      // ball. The ball keeps its line and (almost) its speed and goes straight
+      // through, so a well-aimed shot can carve a whole line out of a pack.
+      if (killed) {
+        this.pierceThrough(ball, monster)
         continue
       }
 
       ball.x -= hit.nx * hit.depth
       ball.y -= hit.ny * hit.depth
-
-      const cd = ball.hitCooldowns.get(monster.id) ?? 0
-      if (cd <= 0) {
-        ball.hitCooldowns.set(monster.id, 0.09)
-        const speed = Math.hypot(ball.vx, ball.vy)
-        this.hitMonster(monster, this.rollDamage(ball, speed), hit.nx, hit.ny, speed)
-      }
-
       const vn = ball.vx * hit.nx + ball.vy * hit.ny
       if (vn > 0) {
         const e = MONSTER_BOUNCE
         ball.vx -= (1 + e) * vn * hit.nx
         ball.vy -= (1 + e) * vn * hit.ny
       }
+    }
+  }
+
+  /**
+   * The kill has already been scored; this is the reward that follows it. The
+   * ball keeps its heading and 99% of its speed, a white slash is laid along
+   * that line, and a cyan ring snaps out so the punch-through reads even in a
+   * crowded lane.
+   */
+  private pierceThrough(ball: Ball, monster: Monster): void {
+    const x = monster.x + monster.kx
+    const y = monster.y + monster.ky
+    const angle = Math.atan2(ball.vy, ball.vx)
+    this.slashes.push({
+      x,
+      y,
+      angle,
+      len: 18 + monster.r * 1.4,
+      life: 0.24,
+      maxLife: 0.24,
+      color: '#eaffff',
+    })
+    this.ring(x, y, 3, monster.r + 16, '#9ff5ff', 0.26)
+    this.burst(x - Math.cos(angle) * 4, y - Math.sin(angle) * 4, '#ffffff', 4, 150)
+    this.pierceKills += 1
+    this.events.push({ type: 'pierce', x, y })
+    // Barely a touch of drag: the shot should still feel like it went through.
+    ball.vx *= 0.99
+    ball.vy *= 0.99
+  }
+
+  // ------------------------------------------------------------------ arrows
+
+  /** Closest living monster to a point, or null when the field is empty. */
+  nearestMonster(x: number, y: number): Monster | null {
+    let best: Monster | null = null
+    let bestD = Infinity
+    for (const monster of this.monsters) {
+      if (!monster.alive) continue
+      const d = Math.hypot(monster.x + monster.kx - x, monster.y + monster.ky - y)
+      if (d < bestD) {
+        bestD = d
+        best = monster
+      }
+    }
+    return best
+  }
+
+  /**
+   * Releases one volley from `(x, y)` at the closest monster. Returns false
+   * when there is nothing to shoot at, so a source never spends its cooldown
+   * (or its sound) on an empty field.
+   */
+  releaseArrows(
+    x: number,
+    y: number,
+    source: ArrowSource,
+    count: number,
+    damage: number,
+    pierce: number,
+    spread = ARROW_SPREAD,
+  ): boolean {
+    const target = this.nearestMonster(x, y)
+    if (!target) return false
+    const tx = target.x + target.kx
+    const ty = target.y + target.ky
+    const base = Math.atan2(ty - y, tx - x)
+    for (let i = 0; i < count; i++) {
+      const offset = (i - (count - 1) / 2) * spread
+      const arrow = createArrow(x, y, base + offset, damage, pierce, source)
+      this.arrows.push(arrow)
+    }
+    while (this.arrows.length > MAX_ARROWS) this.arrows.shift()
+    this.arrowShots += count
+    this.events.push({ type: 'arrow', x, y })
+    return true
+  }
+
+  /** A flipper shot looses a volley from the rubber it just swung. */
+  private releaseFlipperArrows(index: number): void {
+    if (this.flipperArrowCd[index] > 0) return
+    const flipper = this.flippers[index]
+    const tip = flipper.tip
+    const tuning = arrowTuning(this.mods)
+    if (!this.releaseArrows(tip.x, tip.y, 'flipper', tuning.count, tuning.damage, tuning.pierce))
+      return
+    this.flipperArrowCd[index] = FLIPPER_ARROW_COOLDOWN
+  }
+
+  /** A ball that hits stone looses a volley from the point of impact. */
+  private releaseWallArrows(x: number, y: number, impact: number): void {
+    // A ball resting against a wall must not drip arrows: only a real hit counts.
+    if (impact < 90) return
+    if (this.wallArrowCd > 0) return
+    const tuning = arrowTuning(this.mods)
+    if (!this.releaseArrows(x, y, 'wall', tuning.count, tuning.damage, tuning.pierce)) return
+    this.wallArrowCd = WALL_ARROW_COOLDOWN
+  }
+
+  private updateArrows(dt: number): void {
+    for (const arrow of this.arrows) {
+      if (arrow.life <= 0) continue
+      arrow.life -= dt
+      arrow.trail.push({ x: arrow.x, y: arrow.y })
+      if (arrow.trail.length > 5) arrow.trail.shift()
+      arrow.x += arrow.vx * dt
+      arrow.y += arrow.vy * dt
+      if (
+        arrow.x < PLAY.left - 20 ||
+        arrow.x > PLAY.right + 20 ||
+        arrow.y < PLAY.top - 20 ||
+        arrow.y > H + 20
+      ) {
+        arrow.life = 0
+        continue
+      }
+      const speed = Math.hypot(arrow.vx, arrow.vy) || 1
+      for (const monster of this.monsters) {
+        if (!monster.alive || arrow.hits.has(monster.id)) continue
+        const mx = monster.x + monster.kx
+        const my = monster.y + monster.ky
+        const hit = circleCircle(arrow.x, arrow.y, ARROW_RADIUS, mx, my, monster.r + 2)
+        if (!hit) continue
+        arrow.hits.add(monster.id)
+        this.hitMonster(monster, arrow.damage, arrow.vx / speed, arrow.vy / speed, ARROW_KNOCK_SPEED)
+        this.burst(arrow.x, arrow.y, '#eaffff', 4, 120)
+        arrow.pierce -= 1
+        if (arrow.pierce < 0) {
+          arrow.life = 0
+          break
+        }
+      }
+    }
+    if (this.arrows.some((arrow) => arrow.life <= 0)) {
+      this.arrows = this.arrows.filter((arrow) => arrow.life > 0)
     }
   }
 
@@ -1082,6 +1285,28 @@ export class World {
         machine.pulse = 0
         this.bumperPulse(machine, true)
       }
+    }
+    // The ballista fires on its own clock and needs no ball at all.
+    if (machine.type === 'ballista') {
+      if (machine.cd > 0) return
+      const profile = ballistaProfile(machine.level)
+      const damage =
+        profile.damage * Math.pow(1 + ARROW_DAMAGE_PER_STACK, Math.max(0, this.mods.arrowPower))
+      const fired = this.releaseArrows(
+        machine.x,
+        machine.y - machine.r - 6,
+        'ballista',
+        profile.count,
+        damage,
+        profile.pierce,
+        0.18,
+      )
+      // Nothing to shoot at: the tower keeps its clock at zero and tries again
+      // on the next step, so it never wastes a volley into an empty lane.
+      if (!fired) return
+      machine.cd = profile.interval
+      machine.flash = 1
+      return
     }
     if (machine.type !== 'furnace') return
     const profile = furnaceProfile(machine.level)
@@ -1350,6 +1575,9 @@ export class World {
 
     for (const arc of this.arcs) arc.life -= dt
     this.arcs = this.arcs.filter((a) => a.life > 0)
+
+    for (const slash of this.slashes) slash.life -= dt
+    this.slashes = this.slashes.filter((s) => s.life > 0)
 
     for (const wave of this.shockwaves) wave.life -= dt
     this.shockwaves = this.shockwaves.filter((w) => w.life > 0)

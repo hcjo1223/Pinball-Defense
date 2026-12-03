@@ -158,9 +158,11 @@ export class Renderer {
     this.drawGate(p, world, now)
     this.drawMachines(p, world, now)
     this.drawMonsters(p, world, now)
+    this.drawArrows(p, world)
     this.drawBalls(p, world, now)
     this.drawFlippers(p, world, now)
     this.drawShockwaves(p, world)
+    this.drawSlashes(p, world)
     this.drawArcs(p, world)
     this.drawParticles(p, world)
     if (this.fx.popups) this.drawPopups(p, world)
@@ -453,6 +455,34 @@ export class Renderer {
           p.globalAlpha = 1
           break
         }
+        case 'ballista': {
+          blitSprite(p, this.art.ballista, x, y)
+          // Crossbow painted on the turret: two limbs sweeping out and a bolt
+          // riding the rail, bright while the tower is winding up.
+          const wind = machine.cd > 0.25 ? 0.7 : 1
+          p.globalAlpha = wind
+          // Dark bow limbs sweeping out of the wooden turret, and a bright bolt
+          // standing over it: the silhouette says "crossbow" at a glance.
+          p.fillStyle = '#d6dee9'
+          dotLine(p, x - 2, y + 1, x - 8, y - 2, 1)
+          dotLine(p, x + 2, y + 1, x + 8, y - 2, 1)
+          p.fillStyle = '#8b94a1'
+          dotLine(p, x - 3, y + 2, x - 7, y, 1)
+          dotLine(p, x + 3, y + 2, x + 7, y, 1)
+          p.fillStyle = flash > 0.1 ? '#ffffff' : '#eaffff'
+          fillDots(p, x - 0.5, y - 8, 2, 9)
+          fillDots(p, x - 1.5, y - 10, 3, 2)
+          p.fillStyle = '#8fd8f6'
+          p.fillRect(x - 1, y - 8, 1, 1)
+          p.globalAlpha = 1
+          if (flash > 0.02) {
+            p.globalAlpha = 0.25 + flash * 0.5
+            p.fillStyle = '#9ff5ff'
+            dotRing(p, x, y, 9 + (1 - flash) * 10, 9 + (1 - flash) * 10, 32)
+            p.globalAlpha = 1
+          }
+          break
+        }
       }
       this.drawMachineLevel(p, machine, x, y, now)
     }
@@ -597,6 +627,73 @@ export class Renderer {
           monster.type === 'boss' ? '#e0b4ff' : monster.hp / monster.maxHp > 0.4 ? '#ff6b7a' : '#ffd166'
         p.fillRect(barX + 1, barY + 1, filled, 2)
       }
+    }
+  }
+
+  /**
+   * Arrows are a shaft of dots with a bright head and a short after-image, so
+   * a volley reads at a glance even over the busy grass. They are drawn after
+   * the monsters and before the balls: a shot visibly crosses the pack.
+   */
+  private drawArrows(p: CanvasRenderingContext2D, world: World): void {
+    for (const arrow of world.arrows) {
+      const life = Math.max(0, Math.min(1, arrow.life / arrow.maxLife))
+      const x = snap(arrow.x)
+      const y = snap(arrow.y)
+      const speed = Math.hypot(arrow.vx, arrow.vy) || 1
+      const dx = arrow.vx / speed
+      const dy = arrow.vy / speed
+      const tailX = snap(arrow.x - dx * 14)
+      const tailY = snap(arrow.y - dy * 14)
+
+      p.globalAlpha = Math.min(1, 0.35 + life)
+      for (let i = 0; i < arrow.trail.length; i++) {
+        const point = arrow.trail[i]
+        p.globalAlpha = (i / arrow.trail.length) * 0.5 * life
+        p.fillStyle = '#9ff5ff'
+        fillDots(p, snap(point.x), snap(point.y), 1, 1)
+      }
+
+      p.globalAlpha = Math.min(1, 0.45 + life * 0.55)
+      // wooden shaft with a pale iron head, two dots thick so a volley reads
+      p.fillStyle = '#c98d4a'
+      dotLine(p, tailX, tailY, x, y, 2)
+      p.fillStyle = '#eaffff'
+      fillDots(p, x - 1, y - 1, 3, 3)
+      // fletching flick: two dots either side of the tail
+      p.fillStyle = '#8fd8f6'
+      p.fillRect(Math.round(tailX - dy), Math.round(tailY + dx), 1, 1)
+      p.fillRect(Math.round(tailX + dy), Math.round(tailY - dx), 1, 1)
+      p.globalAlpha = 1
+    }
+  }
+
+  /**
+   * The pierce-on-kill slash: a white streak along the ball's heading with a
+   * thinner cyan edge, fading out over a quarter of a second.
+   */
+  private drawSlashes(p: CanvasRenderingContext2D, world: World): void {
+    for (const slash of world.slashes) {
+      const t = Math.max(0, Math.min(1, slash.life / slash.maxLife))
+      const half = (slash.len / 2) * (0.7 + t * 0.3)
+      const cx = Math.cos(slash.angle)
+      const cy = Math.sin(slash.angle)
+      const nx = -cy
+      const ny = cx
+      const x0 = snap(slash.x - cx * half)
+      const y0 = snap(slash.y - cy * half)
+      const x1 = snap(slash.x + cx * half)
+      const y1 = snap(slash.y + cy * half)
+
+      p.globalAlpha = t
+      p.fillStyle = slash.color
+      dotLine(p, x0, y0, x1, y1, 2)
+      p.globalAlpha = t * 0.55
+      p.fillStyle = '#9ff5ff'
+      dotLine(p, x0 + nx, y0 + ny, x1 + nx, y1 + ny, 1)
+      p.fillStyle = '#ffffff'
+      p.fillRect(Math.round(slash.x), Math.round(slash.y), 1, 1)
+      p.globalAlpha = 1
     }
   }
 

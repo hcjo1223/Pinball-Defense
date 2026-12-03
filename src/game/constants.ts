@@ -101,8 +101,12 @@ export const LANE = {
   cx: 415,
   /** Top end of the inner wall: the one-way mouth opens above this. */
   mouthY: 140,
-  /** Where the inner wall meets the lower-right ramp. */
-  baseY: 624,
+  /**
+   * Where the inner wall meets the lower-right ramp. It sits below the lane
+   * floor since the gentle-ramp pass: the ramp now starts at the field's
+   * bottom-right corner (y 674) instead of half way up the lane.
+   */
+  baseY: 674,
   /** Lane floor (spring base) and the spring plate the ball rests on. */
   floorY: 624,
   plateY: 598,
@@ -154,17 +158,36 @@ const archWalls: WallSeg[] = ARCH.slice(1).map((point, index) => ({
 }))
 
 /**
+ * The two lower ramps, measured from the flipper pivots.
+ *
+ * The gentle-ramp pass flattened the drop into the paddles: the old ramps fell
+ * at ~42° (160 x 144 on the left), which sent the ball onto the flipper faster
+ * than a shot could be lined up. Both ramps now run 1:2 — 26.6° — and pass
+ * exactly through their pivot, so the ball slides down at tan(26.6°) = 0.5 of
+ * gravity (~670 px/s²) instead of 0.67 (~1000 px/s²) and arrives about a
+ * quarter slower, with a much longer read on the line.
+ *
+ * Left:  (20, 656) -> (180, 736) through (140, 716).
+ * Right: (394, 674) -> (270, 736) through (310, 716).
+ *
+ * `tiles.ts` paints the castle bulk from these same two segments, so the
+ * masonry and the surface the ball rolls on can never drift apart.
+ */
+export const RAMP_LEFT = { ax: PLAY.left, ay: 656, bx: 180, by: 736 }
+export const RAMP_RIGHT = { ax: LANE.innerX, ay: LANE.baseY, bx: 270, by: 736 }
+
+/**
  * Stone walls of the lower castle. The ramps run straight from the outer walls
  * to the gate posts, so the only way out of the field is the drain between the
  * flipper tips in front of the gate.
  */
 export const WALLS: WallSeg[] = [
   // lower-left ramp: outer wall -> gate post
-  { ax: PLAY.left, ay: 592, bx: 180, by: 736, r: WALL_R },
+  { ...RAMP_LEFT, r: WALL_R },
   // gate posts: keep the drained ball between the posts under the wall
   { ax: 180, ay: 736, bx: 180, by: 812, r: 4 },
   // lower-right ramp: lane wall base -> gate post
-  { ax: LANE.innerX, ay: LANE.baseY, bx: 270, by: 736, r: WALL_R },
+  { ...RAMP_RIGHT, r: WALL_R },
   { ax: 270, ay: 736, bx: 270, by: 812, r: 4 },
   // plunger lane inner wall
   { ax: LANE.innerX, ay: LANE.baseY, bx: LANE.innerX, by: LANE.mouthY, r: WALL_R },
@@ -184,20 +207,26 @@ export const WALLS: WallSeg[] = [
 export const PLUNGER_CHARGE = 0.14
 export const PLUNGER_RECOIL = 0.2
 
+/**
+ * Flippers sit 16 units lower and rest almost level with the new ramps (21°
+ * against the ramp's 26.6°), so the ball settles onto the rubber and stays
+ * put for the shot instead of skidding off the tip. The tips still meet in
+ * front of the gate with a one-ball drain between them.
+ */
 export const FLIPPER_LEFT = {
-  pivot: { x: 140, y: 700 },
-  length: 77,
+  pivot: { x: 140, y: 716 },
+  length: 71,
   thickness: 15,
-  restAngle: 0.56,
-  activeAngle: -0.62,
+  restAngle: 0.42,
+  activeAngle: -0.76,
 }
 
 export const FLIPPER_RIGHT = {
-  pivot: { x: 310, y: 700 },
-  length: 77,
+  pivot: { x: 310, y: 716 },
+  length: 71,
   thickness: 15,
-  restAngle: Math.PI - 0.56,
-  activeAngle: Math.PI + 0.62,
+  restAngle: Math.PI - 0.42,
+  activeAngle: Math.PI + 0.76,
 }
 
 /** Monster walkways: centre lane plus mirrored side lanes. */
@@ -270,12 +299,21 @@ export function samplePath(index: number, s: number): Vec {
   return { x: last.x, y: last.y }
 }
 
-/** Free machine slots on the field (edges of the board, off the walkways). */
+/**
+ * Free machine slots, stacked in three tiers instead of two edge columns.
+ *
+ * Top: the two corners just under the portal, where a launched ball lands.
+ * Middle: just outside the side walkways, so a shot through the pack crosses
+ * one. Lower: inboard, above the flippers, so the ball keeps meeting hardware
+ * on its way down. Every slot is at least a machine radius clear of the three
+ * walkways (checked in `tests/layout.test.ts`), so the crowd never walks
+ * through the housing.
+ */
 export const MACHINE_SLOTS: Vec[] = [
-  { x: 84, y: 306 },
-  { x: 350, y: 306 },
-  { x: 84, y: 468 },
-  { x: 350, y: 468 },
-  { x: 104, y: 574 },
-  { x: 340, y: 574 },
+  { x: 86, y: 200 },
+  { x: 330, y: 200 },
+  { x: 92, y: 392 },
+  { x: 346, y: 392 },
+  { x: 132, y: 580 },
+  { x: 314, y: 580 },
 ]

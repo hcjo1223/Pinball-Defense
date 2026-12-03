@@ -158,6 +158,17 @@ export class AudioEngine {
       case 'bumper':
         this.tone('triangle', 760, 420, 0.13, 0.09)
         break
+      case 'arrow':
+        // A bowstring: a quick downward square chirp over a thin air noise.
+        this.tone('square', 1180, 520, 0.06, 0.03)
+        this.noise(0.05, 0.025, 5200)
+        break
+      case 'pierce':
+        // The punch-through: a bright descending sweep, quiet enough to sit
+        // under the kill sound it comes with.
+        this.tone('sine', 1400, 520, 0.1, 0.05)
+        this.noise(0.07, 0.03, 6000)
+        break
       case 'hit':
         if (this.now - this.lastHitAt < 0.045) break
         this.lastHitAt = this.now

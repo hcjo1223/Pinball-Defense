@@ -83,6 +83,11 @@ const MACHINE_UPGRADE_CARDS: UpgradeCard[] = [
     'Lv.2 가속 +45%와 3초 관통 충격파. Lv.3 가속 +70%, 관통 넉백 강화.',
     9,
   ),
+  machineUpgradeCard(
+    'ballista',
+    'Lv.2 1.6초마다 2발·피해 증가. Lv.3 1.15초마다 3발, 화살이 2마리를 관통.',
+    9,
+  ),
 ]
 
 export const UPGRADES: UpgradeCard[] = [
@@ -188,6 +193,51 @@ export const UPGRADES: UpgradeCard[] = [
     maxStacks: 2,
     apply: (world) => {
       world.mods.knockback += 0.45
+    },
+  },
+  {
+    id: 'arrow_volley',
+    title: '다발 화살',
+    desc: '플리퍼·벽·석궁이 쏘는 화살이 1발 더 늘어난다.',
+    icon: '🏹',
+    weight: 10,
+    maxStacks: 3,
+    apply: (world) => {
+      world.mods.arrowVolley += 1
+    },
+  },
+  {
+    id: 'arrow_power',
+    title: '화살 강화',
+    desc: '모든 화살 피해 +35%.',
+    icon: '🎯',
+    weight: 10,
+    maxStacks: 3,
+    apply: (world) => {
+      world.mods.arrowPower += 1
+    },
+  },
+  {
+    id: 'arrow_pierce',
+    title: '관통 화살',
+    desc: '화살이 적을 뚫고 1마리 더 날아간다.',
+    icon: '↗️',
+    weight: 9,
+    maxStacks: 2,
+    apply: (world) => {
+      world.mods.arrowPierce += 1
+    },
+  },
+  {
+    id: 'install_ballista',
+    title: '석궁 포탑 설치',
+    desc: '빈 슬롯에 석궁을 세운다. 공과 상관없이 주기적으로 가장 가까운 적에게 화살을 쏜다.',
+    icon: '🏹',
+    weight: 10,
+    maxStacks: 2,
+    available: (world) => world.freeSlotCount > 0,
+    apply: (world) => {
+      world.installMachine('ballista')
     },
   },
   {
