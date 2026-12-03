@@ -11,7 +11,7 @@
  * against, so the top of the masonry and the surface the ball bounces off are
  * the same line.
  */
-import { ARCH, LANE, LANE_GATE, PATH_INFO, PLAY, WALLS, WALL_R } from '../game/constants'
+import { ARCH, LANE, LANE_GATE, PATH_INFO, PLAY, RAMP_LEFT, RAMP_RIGHT, WALLS, WALL_R } from '../game/constants'
 import { DOT_H, DOT_W, dotLine, fillDots, hash01, snap, strokeDots } from './pixels'
 
 export const TILE = 16
@@ -373,23 +373,24 @@ function paintStoneMasses(ctx: CanvasRenderingContext2D): void {
   stoneMass(
     ctx,
     [
-      { x: PLAY.left, y: 592 },
-      { x: 180, y: 736 },
-      { x: 180, y: 800 },
+      { x: RAMP_LEFT.ax, y: RAMP_LEFT.ay },
+      { x: RAMP_LEFT.bx, y: RAMP_LEFT.by },
+      { x: RAMP_LEFT.bx, y: 800 },
       { x: 0, y: 800 },
-      { x: 0, y: 592 },
+      { x: 0, y: RAMP_LEFT.ay },
     ],
     21,
   )
-  // lower-right: under the right ramp and under the plunger lane
+  // lower-right: under the right ramp, under the lane floor and the lane column
   stoneMass(
     ctx,
     [
-      { x: LANE.innerX, y: LANE.baseY },
-      { x: 270, y: 736 },
-      { x: 270, y: 800 },
+      { x: RAMP_RIGHT.ax, y: LANE.floorY },
+      { x: PLAY.right, y: LANE.floorY },
       { x: PLAY.right, y: 800 },
-      { x: PLAY.right, y: LANE.baseY },
+      { x: RAMP_RIGHT.bx, y: 800 },
+      { x: RAMP_RIGHT.bx, y: RAMP_RIGHT.by },
+      { x: RAMP_RIGHT.ax, y: RAMP_RIGHT.ay },
     ],
     22,
   )
@@ -400,7 +401,15 @@ function paintStoneMasses(ctx: CanvasRenderingContext2D): void {
 /** Paints the ramps, the lane walls and the arch from the physics list. */
 function paintWalls(ctx: CanvasRenderingContext2D): void {
   // outer table walls: the ball is clamped to PLAY, so the stone sits outside
-  stoneBand(ctx, [{ x: PLAY.left - WALL_R, y: 18 }, { x: PLAY.left - WALL_R, y: 592 }], WALL_R, 31)
+  stoneBand(
+    ctx,
+    [
+      { x: PLAY.left - WALL_R, y: 18 },
+      { x: PLAY.left - WALL_R, y: RAMP_LEFT.ay },
+    ],
+    WALL_R,
+    31,
+  )
   stoneBand(ctx, [{ x: 14, y: PLAY.top - WALL_R }, { x: ARCH[0].x, y: PLAY.top - WALL_R }], WALL_R, 32)
   stoneBand(
     ctx,

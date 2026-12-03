@@ -21,9 +21,9 @@ import type { UpgradeState } from '../src/game/upgrades'
 import { World } from '../src/game/world'
 
 // Field geometry the tests lean on: the two starting bumpers sit at
-// (84,306) and (350,306); the first free slot is (84,468). Lane 1 runs
+// (86,200) and (330,200); the first free slot is (92,392). Lane 1 runs
 // (225,104) → (186,156) → (148,232) → (140,344) → (144,452) → (168,556) …
-const SLOT_COIL = { x: 84, y: 468 }
+const SLOT_COIL = { x: 92, y: 392 }
 const LANE1 = PATH_INFO[1]
 
 function near(x: number, y: number, lanePointX: number, lanePointY: number): number {
@@ -206,15 +206,15 @@ describe('machine levels on the field', () => {
 
   it('lets the Lv.2 bumper shockwave reach further than Lv.1', () => {
     const lv1 = freshWorld()
-    const farOnLv1 = parkMonster(lv1, 2) // 97.8 units from the bumper: outside Lv.1's 90
-    dropBall(lv1, 84, 306)
+    const farOnLv1 = parkMonster(lv1, 1) // 109 units from the bumper: outside Lv.1's 90
+    dropBall(lv1, 86, 200)
     lv1.step(1 / 120)
     expect(farOnLv1.hp).toBe(999)
 
     const lv2 = freshWorld()
     lv2.upgradeMachine('bumper')
-    const farOnLv2 = parkMonster(lv2, 2)
-    dropBall(lv2, 84, 306)
+    const farOnLv2 = parkMonster(lv2, 1)
+    dropBall(lv2, 86, 200)
     lv2.step(1 / 120)
     expect(farOnLv2.hp).toBeCloseTo(999 - 9 * 1.5, 3)
   })
@@ -223,9 +223,9 @@ describe('machine levels on the field', () => {
     const world = freshWorld()
     for (let i = 0; i < 3; i++) world.upgradeMachine('bumper')
     const top = world.machines.find((m) => m.level === 3)!
-    expect(top.x).toBe(84)
-    const monster = parkMonster(world, 3) // 67.7 units away: inside every level
-    dropBall(world, 84, 306)
+    expect(top.x).toBe(86)
+    const monster = parkMonster(world, 2) // 70 units away: inside every level
+    dropBall(world, 86, 200)
     world.step(1 / 120)
     expect(monster.hp).toBeCloseTo(999 - 9 * 2.2, 3)
     expect(top.pulse).toBeGreaterThan(0)

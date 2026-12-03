@@ -82,14 +82,25 @@ export const WIZARD_FIRST_CAST = 1.2
  * The HP ramp is 0.17 -> 0.13 per wave in the balance pack: by wave 5 it is
  * 1.52x instead of 1.68x base HP, so the raised ball damage keeps pace with
  * the pack instead of falling behind it.
+ *
+ * Wave 1 is the tutorial beat: every grunt there carries a fifth of its HP
+ * (`WAVE_ONE_HP_SCALE`), which puts a goblin at 4 — under the softest possible
+ * ball touch (~7.5 at a standing ball, 15 at a neutral 575 px/s) — so the very
+ * first touch of the run always kills and the new pierce-on-kill reward shows
+ * itself immediately.
  */
+export const WAVE_ONE_HP_SCALE = 0.2
+
 export function monsterStats(type: MonsterType, wave: number): MonsterStats {
   const base = BASE[type]
-  const hpScale = 1 + Math.max(0, wave - 1) * 0.13
+  const hpScale =
+    wave <= 1 ? WAVE_ONE_HP_SCALE : 1 + Math.max(0, wave - 1) * 0.13
   // Kept gentler than the HP ramp: the walk should stay readable, so the late
   // waves pressure the gate with numbers and toughness rather than a stampede.
   const speedScale = 1 + Math.max(0, wave - 1) * 0.02
-  const damageScale = 1 + Math.floor(Math.max(0, wave - 1) / 4)
+  // One step of gate damage every five waves instead of every four: the late
+  // waves still bite, but a wave-9 orc no longer hits for triple.
+  const damageScale = 1 + Math.floor(Math.max(0, wave - 1) / 5)
   return {
     hp: Math.round(base.hp * hpScale),
     speed: base.speed * speedScale,

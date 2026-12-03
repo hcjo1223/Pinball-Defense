@@ -1,9 +1,15 @@
-export type MachineType = 'bumper' | 'coil' | 'furnace' | 'accelerator'
+export type MachineType = 'bumper' | 'coil' | 'furnace' | 'accelerator' | 'ballista'
 
 /** A machine can be levelled up twice: Lv.1 (installed) -> Lv.3 (maxed). */
 export const MACHINE_MAX_LEVEL = 3
 
-export const MACHINE_ORDER: MachineType[] = ['bumper', 'coil', 'furnace', 'accelerator']
+export const MACHINE_ORDER: MachineType[] = [
+  'bumper',
+  'coil',
+  'furnace',
+  'accelerator',
+  'ballista',
+]
 
 export interface Machine {
   id: number
@@ -29,6 +35,7 @@ export const MACHINE_LABEL: Record<MachineType, string> = {
   coil: '번개 코일',
   furnace: '화염 화로',
   accelerator: '가속 게이트',
+  ballista: '석궁 포탑',
 }
 
 export const MACHINE_ICON: Record<MachineType, string> = {
@@ -36,6 +43,7 @@ export const MACHINE_ICON: Record<MachineType, string> = {
   coil: '⚡',
   furnace: '🔥',
   accelerator: '⏩',
+  ballista: '🏹',
 }
 
 export const MACHINE_DESC: Record<MachineType, string> = {
@@ -43,6 +51,7 @@ export const MACHINE_DESC: Record<MachineType, string> = {
   coil: '공이 닿으면 근처 몬스터에게 연쇄 번개를 내린다.',
   furnace: '지나가는 공에 화염을 부여하고, 범위 안 몬스터를 계속 태운다.',
   accelerator: '공이 통과하면 속도를 끌어올려 타격 피해를 키운다.',
+  ballista: '공과 상관없이 일정 주기마다 가장 가까운 적에게 화살을 쏜다.',
 }
 
 /** Card name a machine's Lv.2~3 upgrade goes by. */
@@ -51,6 +60,7 @@ export const MACHINE_UPGRADE_TITLE: Record<MachineType, string> = {
   coil: '고전압 코일',
   furnace: '지옥불 화로',
   accelerator: '하이퍼 가속기',
+  ballista: '연발 석궁',
 }
 
 export const MACHINE_RADIUS: Record<MachineType, number> = {
@@ -58,6 +68,7 @@ export const MACHINE_RADIUS: Record<MachineType, number> = {
   coil: 20,
   furnace: 22,
   accelerator: 20,
+  ballista: 21,
 }
 
 // ------------------------------------------------------------ level curves ---
@@ -151,6 +162,32 @@ export function acceleratorProfile(level: number): AcceleratorProfile {
   return ACCELERATOR_LEVELS[clampLevel(level) - 1]
 }
 
+export interface BallistaProfile {
+  /** Seconds between volleys. */
+  interval: number
+  /** Damage per arrow. */
+  damage: number
+  /** Arrows per volley (aimed at the nearest bodies). */
+  count: number
+  /** Bodies an arrow passes through. */
+  pierce: number
+}
+
+/**
+ * The ballista fires on its own clock, so its levels spend everything on
+ * cadence, damage and shots: Lv.3 lands roughly five times the arrows per
+ * second of Lv.1 and the last one passes through two bodies.
+ */
+export const BALLISTA_LEVELS: BallistaProfile[] = [
+  { interval: 2.8, damage: 18, count: 1, pierce: 0 },
+  { interval: 2.0, damage: 26, count: 2, pierce: 0 },
+  { interval: 1.45, damage: 36, count: 3, pierce: 1 },
+]
+
+export function ballistaProfile(level: number): BallistaProfile {
+  return BALLISTA_LEVELS[clampLevel(level) - 1]
+}
+
 // --------------------------------------------------------------- levelling ---
 
 /** Radius a machine shows at a given level (the housing grows as it is built up). */
@@ -180,6 +217,8 @@ export function levelUpMachine(machines: Machine[], type: MachineType): Machine 
   target.r = machineRadius(type, target.level)
   target.flash = 1
   if (type === 'furnace') target.waveT = 0
+  // A freshly built ballista loads and fires straight away.
+  if (type === 'ballista') target.cd = 0
   return target
 }
 

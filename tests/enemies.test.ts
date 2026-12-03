@@ -197,6 +197,10 @@ describe('goblin wizard aura', () => {
   it('lights the aura ring and reports the cast', () => {
     const world = makeWorld()
     const wizard = createMonster('goblin_wizard', 0, 1, 300)
+    // Arrow volleys fly from wave 1 now, so the wizard is made unkillable for
+    // this fixture: the test is about the cast ring, not about surviving.
+    wizard.hp = 999
+    wizard.maxHp = 999
     world.monsters.push(wizard)
     world.drainEvents()
     world.shockwaves.length = 0

@@ -65,7 +65,9 @@ export function rollMonsterType(wave: number, roll: number): MonsterType {
 /** Wave composition: crowd grows with the wave, boss every 5th. */
 export function buildWave(wave: number, rng: RNG): SpawnEntry[] {
   const boss = isBossWave(wave)
-  let count = Math.min(MAX_WAVE_MONSTERS, 6 + Math.floor(wave * 1.7))
+  // 1.6 per wave (was 1.7): a couple of bodies fewer by the mid game, which
+  // together with the gentler gate damage ramp is the "slightly easier" dial.
+  let count = Math.min(MAX_WAVE_MONSTERS, 6 + Math.floor(wave * 1.6))
   if (boss) count = Math.max(4, Math.round(count * 0.55))
 
   const entries: SpawnEntry[] = []

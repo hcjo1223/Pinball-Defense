@@ -137,6 +137,15 @@ const ACCEL_PALETTE: DotPalette = {
   k: '#061320',
 }
 
+/** Ballista turret: a dark rim over two wood tones, with bright steel on top. */
+const BALLISTA_PALETTE: DotPalette = {
+  o: '#1a1109',
+  m: '#6b3f1c',
+  c: '#a06432',
+  w: '#d6dee9',
+  k: '#eaffff',
+}
+
 const FLAME_PALETTE: DotPalette = {
   y: '#fff3a8',
   o: '#ffb347',
@@ -613,6 +622,13 @@ const BOLT_MAP = [
   'll...',
 ]
 
+/**
+ * Ballista housing: a round wooden turret. The bow limbs and the bolt are
+ * painted over it in `render.ts`, so the tower keeps the round silhouette the
+ * bumper and the coil use and still shows what it is.
+ */
+const BALLISTA_MAP = discMap(9, 'c', 'm', 'o')
+
 /** Rasterises a filled disc of dots with three concentric colour bands. */
 export function discMap(radius: number, core: string, mid: string, rim: string): string[] {
   const size = Math.ceil(radius) * 2 + 1
@@ -679,6 +695,7 @@ export interface SpriteLibrary {
   bolt: PixelSprite
   furnace: PixelSprite
   accelerator: PixelSprite
+  ballista: PixelSprite
   flame: SpriteSheet
   arrow: PixelSprite
   portal: SpriteSheet
@@ -731,6 +748,7 @@ export function buildSpriteLibrary(
   factory.define('bolt', BOLT_MAP, COIL_PALETTE)
   factory.define('furnace', FURNACE_MAP, FURNACE_PALETTE)
   factory.define('accelerator', ACCEL_MAP, ACCEL_PALETTE)
+  factory.define('ballista', BALLISTA_MAP, BALLISTA_PALETTE)
   FLAME_FRAMES.forEach((map, index) => factory.define(`flame_${index}`, map, FLAME_PALETTE))
   factory.define('arrow', ARROW_MAP, ACCEL_PALETTE)
   portalMap(0).forEach((_, frame) => {
@@ -759,6 +777,7 @@ export function buildSpriteLibrary(
     bolt: factory.get('bolt'),
     furnace: factory.get('furnace'),
     accelerator: factory.get('accelerator'),
+    ballista: factory.get('ballista'),
     flame: new SpriteSheet(
       [0, 1, 2, 3].map((index) => factory.get(`flame_${index}`)),
       9,
@@ -797,5 +816,7 @@ export function machineSpriteSize(type: MachineType, art: SpriteLibrary): PixelS
       return art.furnace
     case 'accelerator':
       return art.accelerator
+    case 'ballista':
+      return art.ballista
   }
 }
